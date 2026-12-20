@@ -1,4 +1,6 @@
 import type { Milliseconds } from '../types';
+import type { GridBounds, GridObjectInfo } from '../types/grid';
+import type { GridPosition } from '../types';
 
 export enum GameEvents {
   GAME_READY = 'GAME_READY',
@@ -9,6 +11,10 @@ export enum GameEvents {
   GEMS_CHANGED = 'GEMS_CHANGED',
   XP_CHANGED = 'XP_CHANGED',
   LEVEL_UP = 'LEVEL_UP',
+  GRID_OBJECT_PLACED = 'GRID_OBJECT_PLACED',
+  GRID_OBJECT_REMOVED = 'GRID_OBJECT_REMOVED',
+  GRID_OBJECT_MOVED = 'GRID_OBJECT_MOVED',
+  GRID_AREA_UNLOCKED = 'GRID_AREA_UNLOCKED',
 }
 
 export interface GameEventPayloads {
@@ -20,4 +26,26 @@ export interface GameEventPayloads {
   [GameEvents.GEMS_CHANGED]: { gems: number; delta: number };
   [GameEvents.XP_CHANGED]: { xp: number; delta: number };
   [GameEvents.LEVEL_UP]: { level: number; delta: number };
+  [GameEvents.GRID_OBJECT_PLACED]: {
+    id: string;
+    object: Readonly<GridObjectInfo>;
+    positions: readonly GridPosition[];
+  };
+  [GameEvents.GRID_OBJECT_REMOVED]: {
+    id: string;
+    origin: GridPosition;
+    positions: readonly GridPosition[];
+  };
+  [GameEvents.GRID_OBJECT_MOVED]: {
+    id: string;
+    from: GridPosition;
+    to: GridPosition;
+    previousOrientation: GridObjectInfo['orientation'];
+    orientation: GridObjectInfo['orientation'];
+    positions: readonly GridPosition[];
+  };
+  [GameEvents.GRID_AREA_UNLOCKED]: {
+    bounds: GridBounds;
+    positions: readonly GridPosition[];
+  };
 }

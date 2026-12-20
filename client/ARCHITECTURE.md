@@ -39,3 +39,9 @@ Place floors at their tile centres with origin `(0.5, 0.5)`. Anchor standing obj
 To add a system, extend `BaseSystem`, implement `init`, `update(delta)`, and `destroy`, then register it with the scene's `SystemManager` (optionally with a priority; lower values update first). Keep game logic in systems rather than scenes. Systems should read required values through `gameContext.store.select(...)` or `getState()`, and use store actions to change state; never mutate state directly.
 
 To add a store action, add a typed method to `GameStore` that validates its input, replaces the changed state immutably, and notifies subscribers. Emit the corresponding `GameEvents` event through `eventBus` after state is updated, and add its payload type to `GameEventPayloads`. Scenes render store state and forward lifecycle/input events only; they never modify game state themselves.
+
+## Grid system
+
+`GridModel` is the pure source of truth for cell state and object occupancy; `GridRenderer` only renders that model and handles visual previews. The model stores cells as `cells[row][col]`, with positions expressed as `{ col, row }`. A footprint origin is its smallest col and row; it extends toward increasing col and row. Orientation `1` rotates 90 degrees by swapping footprint cols and rows. `getFrontCell` selects the covered cell with the greatest `col + row` for depth sorting.
+
+Grid objects are identified by string ids and carry a footprint plus a `blocksMovement` flag. Add a new object type by describing its footprint and whether it blocks movement in `GridObjectInfo`; placement, movement, collision, and walkability remain model rules. Render the placed view separately, using `getFrontCell` for its isometric depth. `GridSystem` owns the model and renderer and is registered with `SystemManager`; scenes should use its facade rather than implementing grid rules.

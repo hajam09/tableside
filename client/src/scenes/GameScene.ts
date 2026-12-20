@@ -2,8 +2,6 @@ import Phaser from 'phaser';
 import { DepthLayer } from '../constants/depth';
 import { GameEvents } from '../constants/events';
 import {
-  CHARACTER_FOOT_OFFSET,
-  CUSTOMER_WALK_DURATION_MS,
   DIAMOND_EDGE_INSET,
   GRID_COLS,
   GRID_ROWS,
@@ -17,22 +15,21 @@ import { BaseScene } from '@scenes/BaseScene';
 import { gameContext } from '@systems/GameContext';
 import { GameStore } from '@systems/GameStore';
 import { HeartbeatSystem } from '@systems/HeartbeatSystem';
-import { IsoPicker } from '@systems/IsoPicker';
+import { GridSystem } from '@systems/grid/GridSystem';
+import { CellState } from '../types/grid';
+import type { Footprint, Orientation } from '../types/grid';
+import type { GridPosition } from '../types';
 import { SystemManager } from '@systems/SystemManager';
 import { timeService } from '@systems/TimeService';
 import { eventBus } from '@systems/EventBus';
-import type { GridPosition } from '../types';
 import { getIsoDepth, gridToWorld, isInBounds, worldToGrid } from '@utils/math';
 import { placeOnGrid } from '@utils/isoSprite';
 
-const TABLE_POSITION: GridPosition = { col: 5, row: 5 };
-const CHAIR_POSITIONS: readonly GridPosition[] = [
-  { col: 6, row: 5 },
-  { col: 5, row: 6 },
+const DEMO_FOOTPRINTS: readonly Footprint[] = [
+  { cols: 1, rows: 1 },
+  { cols: 2, rows: 1 },
+  { cols: 2, rows: 2 },
 ];
-const STOVE_POSITION: GridPosition = { col: 3, row: 3 };
-const CUSTOMER_START: GridPosition = { col: 3, row: 5 };
-const CUSTOMER_END: GridPosition = { col: 7, row: 5 };
 const DEBUG_TEXT_STYLE: Phaser.Types.GameObjects.Text.TextStyle = {
   fontFamily: 'Arial, sans-serif',
   fontSize: '16px',
@@ -41,12 +38,14 @@ const DEBUG_TEXT_STYLE: Phaser.Types.GameObjects.Text.TextStyle = {
 };
 
 export class GameScene extends BaseScene {
-  private picker?: IsoPicker;
-  private highlight?: Phaser.GameObjects.Image;
+  private gridSystem?: GridSystem;
   private hoverText?: Phaser.GameObjects.Text;
-  private customer?: Phaser.GameObjects.Image;
   private debugText?: Phaser.GameObjects.Text;
   private systemManager?: SystemManager;
+  private readonly placedSprites = new Map<string, Phaser.GameObjects.Image>();
+  private previewFootprintIndex = 0;
+  private previewOrientation: Orientation = 0;
+  private nextObjectId = 1;
   private hiddenAt: number | null = null;
   private debugUnsubscribe?: () => void;
   private currentFps = 0;
@@ -60,6 +59,89 @@ export class GameScene extends BaseScene {
     } else {
       this.systemManager?.pause();
     }
+  };
+  private readonly rotatePreviewKey = (): void => {
+    this.previewOrientation = this.previewOrientation === 0 ? 1 : 0;
+  };
+  private readonly cycleFootprintKey = (): void => {
+    this.previewFootprintIndex = (this.previewFootprintIndex + 1) % DEMO_FOOTPRINTS.length;
+  };
+  private readonly toggleGridLinesKey = (): void => {
+    if (this.gridSystem) {
+      this.gridLinesVisible = !this.gridLinesVisible;
+      this.gridSystem.renderer.setGridLinesVisible(this.gridLinesVisible);
+    }
+  };
+  private readonly unlockAllKey = (): void => {
+    this.gridSystem?.model.unlockArea({
+      minCol: 0,
+      maxCol: GRID_COLS - 1,
+      minRow: 0,
+      maxRow: GRID_ROWS - 1,
+    });
+  };
+  private readonly handlePointerDown = (pointer: Phaser.Input.Pointer): void => {
+    const position = this.gridSystem?.getHoveredCell();
+    if (!position || !this.gridSystem) {
+      return;
+    }
+    if (pointer.button === 2) {
+      const occupantId = this.gridSystem.model.getOccupant(position);
+      if (occupantId && this.gridSystem.model.remove(occupantId)) {
+        this.placedSprites.get(occupantId)?.destroy();
+        this.placedSprites.delete(occupantId);
+      }
+      return;
+    }
+    if (pointer.button !== 0) {
+      return;
+    }
+
+    const footprint = DEMO_FOOTPRINTS[this.previewFootprintIndex];
+    const id = `table-${this.nextObjectId}`;
+    const result = this.gridSystem.model.place({
+      id,
+      origin: position,
+      footprint,
+      orientation: this.previewOrientation,
+      blocksMovement: true,
+    });
+    if (result.success) {
+      this.nextObjectId += 1;
+      this.renderPlacedObject(id, position, footprint, this.previewOrientation);
+    }
+  };
+  private readonly cleanup = (): void => {
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    if (import.meta.env.DEV) {
+      this.input.keyboard?.off('keydown-C', this.addCoinsKey);
+      this.input.keyboard?.off('keydown-X', this.addXpKey);
+      this.input.keyboard?.off('keydown-T', this.advanceTimeKey);
+      this.input.keyboard?.off('keydown-P', this.togglePauseKey);
+    }
+    this.input.keyboard?.off('keydown-R', this.rotatePreviewKey);
+    this.input.keyboard?.off('keydown-F', this.cycleFootprintKey);
+    this.input.keyboard?.off('keydown-G', this.toggleGridLinesKey);
+    this.input.keyboard?.off('keydown-U', this.unlockAllKey);
+    this.input.off('pointerdown', this.handlePointerDown);
+    this.debugUnsubscribe?.();
+    this.debugUnsubscribe = undefined;
+    this.systemManager?.destroyAll();
+    for (const sprite of this.placedSprites.values()) {
+      sprite.destroy();
+    }
+    this.placedSprites.clear();
+    this.gridSystem = undefined;
+    if (gameContext.systemManager === this.systemManager) {
+      gameContext.systemManager = null;
+    }
+    if (import.meta.env.DEV) {
+      delete window.__game;
+    }
+    this.systemManager = undefined;
+    this.hiddenAt = null;
+    this.events.off(Phaser.Scenes.Events.SHUTDOWN, this.cleanup);
+    this.events.off(Phaser.Scenes.Events.DESTROY, this.cleanup);
   };
   private readonly handleVisibilityChange = (): void => {
     const manager = this.systemManager;
@@ -84,28 +166,7 @@ export class GameScene extends BaseScene {
       }
     }
   };
-  private readonly cleanup = (): void => {
-    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
-    if (import.meta.env.DEV) {
-      this.input.keyboard?.off('keydown-C', this.addCoinsKey);
-      this.input.keyboard?.off('keydown-X', this.addXpKey);
-      this.input.keyboard?.off('keydown-T', this.advanceTimeKey);
-      this.input.keyboard?.off('keydown-P', this.togglePauseKey);
-    }
-    this.debugUnsubscribe?.();
-    this.debugUnsubscribe = undefined;
-    this.systemManager?.destroyAll();
-    if (gameContext.systemManager === this.systemManager) {
-      gameContext.systemManager = null;
-    }
-    if (import.meta.env.DEV) {
-      delete window.__game;
-    }
-    this.systemManager = undefined;
-    this.hiddenAt = null;
-    this.events.off(Phaser.Scenes.Events.SHUTDOWN, this.cleanup);
-    this.events.off(Phaser.Scenes.Events.DESTROY, this.cleanup);
-  };
+  private gridLinesVisible = false;
 
   constructor() {
     super(SCENE_KEYS.GAME);
@@ -115,6 +176,8 @@ export class GameScene extends BaseScene {
     console.log('GameScene started');
     this.systemManager = new SystemManager(timeService);
     gameContext.systemManager = this.systemManager;
+    this.gridSystem = new GridSystem(this);
+    this.systemManager.register(this.gridSystem);
     if (import.meta.env.DEV) {
       this.systemManager.register(new HeartbeatSystem());
       window.__game = { store: gameContext.store, time: timeService, systems: this.systemManager };
@@ -128,39 +191,26 @@ export class GameScene extends BaseScene {
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup);
     this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup);
-    this.picker = new IsoPicker(this.cameras.main);
     if (import.meta.env.DEV) {
       verifyIsometricProjection();
     }
 
-    // TEMP: remove in RG-5
-    for (let row = 0; row < GRID_ROWS; row += 1) {
-      for (let col = 0; col < GRID_COLS; col += 1) {
-        const position = { col, row };
-        const key = (col + row) % 2 === 0 ? ImageKeys.FLOOR_A : ImageKeys.FLOOR_B;
-        placeOnGrid(this.add.image(0, 0, key), position, 'floor');
-      }
-    }
-
-    placeOnGrid(this.add.image(0, 0, ImageKeys.TABLE), TABLE_POSITION, 'object');
-    for (const position of CHAIR_POSITIONS) {
-      placeOnGrid(this.add.image(0, 0, ImageKeys.CHAIR), position, 'object');
-    }
-    placeOnGrid(this.add.image(0, 0, ImageKeys.STOVE), STOVE_POSITION, 'object');
-
-    this.customer = placeOnGrid(
-      this.add.image(0, 0, ImageKeys.CUSTOMER),
-      CUSTOMER_START,
-      'character',
-      DepthLayer.CHARACTER,
-    );
-    this.startCustomerWalk();
-
-    this.highlight = this.add.image(0, 0, ImageKeys.TILE_HIGHLIGHT).setVisible(false);
     this.hoverText = this.add
       .text(HOVER_TEXT_OFFSET, HOVER_TEXT_OFFSET, '', DEBUG_TEXT_STYLE)
       .setScrollFactor(0)
       .setDepth(DepthLayer.UI);
+
+    // TEMP: remove in RG-6
+    this.gridSystem.renderer.showPreview(
+      { col: 0, row: 0 },
+      DEMO_FOOTPRINTS[this.previewFootprintIndex],
+      this.previewOrientation,
+    );
+    this.input.on('pointerdown', this.handlePointerDown);
+    this.input.keyboard?.on('keydown-R', this.rotatePreviewKey);
+    this.input.keyboard?.on('keydown-F', this.cycleFootprintKey);
+    this.input.keyboard?.on('keydown-G', this.toggleGridLinesKey);
+    this.input.keyboard?.on('keydown-U', this.unlockAllKey);
 
     this.scene.launch(SCENE_KEYS.UI);
   }
@@ -171,19 +221,27 @@ export class GameScene extends BaseScene {
       this.currentFps = delta > 0 ? 1_000 / delta : 0;
       this.updateDebugPanel(gameContext.store);
     }
-    if (!this.highlight || !this.hoverText) {
+    if (!this.hoverText) {
       return;
     }
 
-    const position = this.picker?.pick(this.input.activePointer) ?? null;
+    const position = this.gridSystem?.getHoveredCell() ?? null;
+    this.gridSystem?.renderer.showPreview(
+      position ?? { col: 0, row: 0 },
+      DEMO_FOOTPRINTS[this.previewFootprintIndex],
+      this.previewOrientation,
+    );
     if (!position) {
-      this.highlight.setVisible(false);
       this.hoverText.setText('outside grid');
       return;
     }
 
-    placeOnGrid(this.highlight, position, 'floor', DepthLayer.FLOOR_DECOR).setVisible(true);
-    this.hoverText.setText(`col ${position.col}, row ${position.row}`);
+    const cell = this.gridSystem?.model.getCell(position);
+    const occupant = cell?.occupantId ?? 'none';
+    const state = cell?.state ?? CellState.VOID;
+    this.hoverText.setText(
+      `col ${position.col}, row ${position.row}  ${state}  occupant: ${occupant}`,
+    );
   }
 
   private createDebugPanel(store: GameStore): void {
@@ -204,27 +262,20 @@ export class GameScene extends BaseScene {
     );
   }
 
-  private startCustomerWalk(): void {
-    if (!this.customer) {
+  private renderPlacedObject(
+    id: string,
+    origin: GridPosition,
+    footprint: Footprint,
+    orientation: Orientation,
+  ): void {
+    if (!this.gridSystem) {
       return;
     }
-
-    const end = gridToWorld(CUSTOMER_END);
-    this.tweens.add({
-      targets: this.customer,
-      x: end.x,
-      y: end.y + CHARACTER_FOOT_OFFSET,
-      duration: CUSTOMER_WALK_DURATION_MS,
-      yoyo: true,
-      repeat: -1,
-      onUpdate: () => {
-        if (!this.customer) {
-          return;
-        }
-        const gridPosition = worldToGrid(this.customer.x, this.customer.y - CHARACTER_FOOT_OFFSET);
-        this.customer.setDepth(getIsoDepth(gridPosition, DepthLayer.CHARACTER));
-      },
-    });
+    const front = this.gridSystem.model.getFrontCell(origin, footprint, orientation);
+    const sprite = placeOnGrid(this.add.image(0, 0, ImageKeys.TABLE), origin, 'object').setDepth(
+      getIsoDepth(front, DepthLayer.OBJECT),
+    );
+    this.placedSprites.set(id, sprite);
   }
 }
 
