@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { DepthLayer } from '../constants/depth';
+import { GameEvents } from '../constants/events';
 import {
   CHARACTER_FOOT_OFFSET,
   CUSTOMER_WALK_DURATION_MS,
@@ -13,7 +14,13 @@ import {
 } from '../constants/gameConstants';
 import { ImageKeys } from '@data/assetManifest';
 import { BaseScene } from '@scenes/BaseScene';
+import { gameContext } from '@systems/GameContext';
+import { GameStore } from '@systems/GameStore';
+import { HeartbeatSystem } from '@systems/HeartbeatSystem';
 import { IsoPicker } from '@systems/IsoPicker';
+import { SystemManager } from '@systems/SystemManager';
+import { timeService } from '@systems/TimeService';
+import { eventBus } from '@systems/EventBus';
 import type { GridPosition } from '../types';
 import { getIsoDepth, gridToWorld, isInBounds, worldToGrid } from '@utils/math';
 import { placeOnGrid } from '@utils/isoSprite';
@@ -38,6 +45,67 @@ export class GameScene extends BaseScene {
   private highlight?: Phaser.GameObjects.Image;
   private hoverText?: Phaser.GameObjects.Text;
   private customer?: Phaser.GameObjects.Image;
+  private debugText?: Phaser.GameObjects.Text;
+  private systemManager?: SystemManager;
+  private hiddenAt: number | null = null;
+  private debugUnsubscribe?: () => void;
+  private currentFps = 0;
+
+  private readonly addCoinsKey = (): void => gameContext.store.addCoins(100);
+  private readonly addXpKey = (): void => gameContext.store.addXp(50);
+  private readonly advanceTimeKey = (): void => timeService.advance(60_000);
+  private readonly togglePauseKey = (): void => {
+    if (this.systemManager?.isPaused()) {
+      this.systemManager.resume();
+    } else {
+      this.systemManager?.pause();
+    }
+  };
+  private readonly handleVisibilityChange = (): void => {
+    const manager = this.systemManager;
+    if (!manager) {
+      return;
+    }
+    if (document.hidden) {
+      if (this.hiddenAt === null) {
+        this.hiddenAt = timeService.now();
+        manager.pause();
+      }
+      return;
+    }
+
+    if (this.hiddenAt !== null) {
+      const millisecondsAway = timeService.now() - this.hiddenAt;
+      this.hiddenAt = null;
+      manager.resume();
+      eventBus.emit(GameEvents.TAB_RESUMED, { millisecondsAway });
+      if (import.meta.env.DEV) {
+        console.info(`[Game] TAB_RESUMED after ${millisecondsAway}ms away`);
+      }
+    }
+  };
+  private readonly cleanup = (): void => {
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    if (import.meta.env.DEV) {
+      this.input.keyboard?.off('keydown-C', this.addCoinsKey);
+      this.input.keyboard?.off('keydown-X', this.addXpKey);
+      this.input.keyboard?.off('keydown-T', this.advanceTimeKey);
+      this.input.keyboard?.off('keydown-P', this.togglePauseKey);
+    }
+    this.debugUnsubscribe?.();
+    this.debugUnsubscribe = undefined;
+    this.systemManager?.destroyAll();
+    if (gameContext.systemManager === this.systemManager) {
+      gameContext.systemManager = null;
+    }
+    if (import.meta.env.DEV) {
+      delete window.__game;
+    }
+    this.systemManager = undefined;
+    this.hiddenAt = null;
+    this.events.off(Phaser.Scenes.Events.SHUTDOWN, this.cleanup);
+    this.events.off(Phaser.Scenes.Events.DESTROY, this.cleanup);
+  };
 
   constructor() {
     super(SCENE_KEYS.GAME);
@@ -45,6 +113,21 @@ export class GameScene extends BaseScene {
 
   protected override onCreate(): void {
     console.log('GameScene started');
+    this.systemManager = new SystemManager(timeService);
+    gameContext.systemManager = this.systemManager;
+    if (import.meta.env.DEV) {
+      this.systemManager.register(new HeartbeatSystem());
+      window.__game = { store: gameContext.store, time: timeService, systems: this.systemManager };
+      this.createDebugPanel(gameContext.store);
+      this.input.keyboard?.on('keydown-C', this.addCoinsKey);
+      this.input.keyboard?.on('keydown-X', this.addXpKey);
+      this.input.keyboard?.on('keydown-T', this.advanceTimeKey);
+      this.input.keyboard?.on('keydown-P', this.togglePauseKey);
+    }
+    this.systemManager.initAll();
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup);
+    this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup);
     this.picker = new IsoPicker(this.cameras.main);
     if (import.meta.env.DEV) {
       verifyIsometricProjection();
@@ -82,7 +165,12 @@ export class GameScene extends BaseScene {
     this.scene.launch(SCENE_KEYS.UI);
   }
 
-  update(): void {
+  update(_time: number, delta: number): void {
+    this.systemManager?.update(delta);
+    if (import.meta.env.DEV && this.debugText) {
+      this.currentFps = delta > 0 ? 1_000 / delta : 0;
+      this.updateDebugPanel(gameContext.store);
+    }
     if (!this.highlight || !this.hoverText) {
       return;
     }
@@ -96,6 +184,24 @@ export class GameScene extends BaseScene {
 
     placeOnGrid(this.highlight, position, 'floor', DepthLayer.FLOOR_DECOR).setVisible(true);
     this.hoverText.setText(`col ${position.col}, row ${position.row}`);
+  }
+
+  private createDebugPanel(store: GameStore): void {
+    this.debugText = this.add
+      .text(12, 12, '', { ...DEBUG_TEXT_STYLE, fontSize: '13px' })
+      .setScrollFactor(0)
+      .setDepth(DepthLayer.UI);
+    this.updateDebugPanel(store);
+    this.debugUnsubscribe = store.subscribe((state) => state.player, () => {
+      this.updateDebugPanel(store);
+    });
+  }
+
+  private updateDebugPanel(store: GameStore): void {
+    const { coins, xp, level } = store.getState().player;
+    this.debugText?.setText(
+      `Coins: ${coins}  XP: ${xp}  Level: ${level}  FPS: ${this.currentFps.toFixed(0)}`,
+    );
   }
 
   private startCustomerWalk(): void {

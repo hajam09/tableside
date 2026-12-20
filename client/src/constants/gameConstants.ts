@@ -1,3 +1,5 @@
+import type { Milliseconds } from '../types';
+
 export const TILE_WIDTH = 128;
 export const TILE_HEIGHT = 64;
 export const GRID_COLS = 12;
@@ -10,7 +12,7 @@ export const ISO_ORIGIN = {
   y: GAME_HEIGHT / 2 - ((GRID_COLS + GRID_ROWS - 2) / 2) * (TILE_HEIGHT / 2),
 } as const;
 export const CHARACTER_FOOT_OFFSET = 8;
-export const CUSTOMER_WALK_DURATION_MS = 2400;
+export const CUSTOMER_WALK_DURATION_MS: Milliseconds = 2400;
 export const HOVER_TEXT_OFFSET = 12;
 export const DIAMOND_EDGE_INSET = 1;
 export const TITLE = 'Restaurant Game';

@@ -31,3 +31,11 @@ Add a key to `ImageKeys`, `SpritesheetKeys`, or `AudioKeys` in `data/assetManife
 The map uses 128×64 diamond tiles. Grid `col` increases toward screen bottom-right and `row` toward bottom-left; tile centres project from `ISO_ORIGIN` with `x = originX + (col - row) × TILE_WIDTH / 2` and `y = originY + (col + row) × TILE_HEIGHT / 2`. The configured canvas is sized from the projected map bounds so the full grid fits at 1:1 world scale.
 
 Place floors at their tile centres with origin `(0.5, 0.5)`. Anchor standing objects at the tile's bottom vertex with origin `(0.5, 1)`; characters use the tile centre plus `CHARACTER_FOOT_OFFSET` and origin `(0.5, 1)`. Use `placeOnGrid(sprite, position, kind)` for placement. Depth grows with `col + row`; `DepthLayer` keeps floors and floor decor below world objects and UI above them.
+
+## Game loop and state
+
+`GameScene` forwards Phaser's raw frame delta to `SystemManager`. Systems receive a frame delta clamped to 100 ms and scaled by the development-only game speed. Use frame delta for animation-like behavior such as movement and patience; it is not wall-clock time. `TimeService.now()` provides wall-clock milliseconds for long timers. Store a start timestamp and duration for those timers so elapsed time continues while the tab is hidden or the game is paused. Game speed never changes wall-clock timestamps.
+
+To add a system, extend `BaseSystem`, implement `init`, `update(delta)`, and `destroy`, then register it with the scene's `SystemManager` (optionally with a priority; lower values update first). Keep game logic in systems rather than scenes. Systems should read required values through `gameContext.store.select(...)` or `getState()`, and use store actions to change state; never mutate state directly.
+
+To add a store action, add a typed method to `GameStore` that validates its input, replaces the changed state immutably, and notifies subscribers. Emit the corresponding `GameEvents` event through `eventBus` after state is updated, and add its payload type to `GameEventPayloads`. Scenes render store state and forward lifecycle/input events only; they never modify game state themselves.
