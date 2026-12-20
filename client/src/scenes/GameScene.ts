@@ -23,6 +23,12 @@ import { EntityFactory } from '@entities/EntityFactory';
 import { ObjectCategory } from '@data/objects';
 import { ObjectInteractionSystem } from '@systems/restaurant/ObjectInteractionSystem';
 import { CameraController } from '@systems/camera/CameraController';
+import { printRecipeTable } from '../dev/recipeDebug';
+import {
+  getAllRecipes,
+  getRecipe,
+  getRecipesUnlockedAtLevel,
+} from '@data/recipeHelpers';
 
 export class GameScene extends BaseScene {
   private gridSystem?: GridSystem;
@@ -55,6 +61,16 @@ export class GameScene extends BaseScene {
   };
   private readonly logStationsKey = (): void => {
     if (import.meta.env.DEV) console.log(this.restaurantSystem?.stations.getStations() ?? []);
+  };
+  private readonly printRecipesKey = (): void => {
+    if (import.meta.env.DEV) printRecipeTable();
+  };
+  private readonly logLevelUpRecipes = (payload: { level: number; delta: number }): void => {
+    if (!import.meta.env.DEV) return;
+    const unlocked = getRecipesUnlockedAtLevel(payload.level);
+    if (unlocked.length > 0) {
+      console.info(`[Recipes] Unlocked at level ${payload.level}:`, unlocked.map(({ name }) => name));
+    }
   };
   private readonly handleObjectPointerUp = (pointer: Phaser.Input.Pointer): void => {
     if (pointer.button === 0 && !this.cameraController?.wasDragGesture()) {
@@ -96,6 +112,8 @@ export class GameScene extends BaseScene {
       this.input.keyboard?.off('keydown-X', this.addXpKey);
       this.input.keyboard?.off('keydown-T', this.advanceTimeKey);
       this.input.keyboard?.off('keydown-P', this.togglePauseKey);
+      this.input.keyboard?.off('keydown-M', this.printRecipesKey);
+      eventBus.off(GameEvents.LEVEL_UP, this.logLevelUpRecipes);
     }
     this.input.keyboard?.off('keydown-G', this.toggleGridLinesKey);
     this.input.keyboard?.off('keydown-U', this.unlockAllKey);
@@ -192,7 +210,12 @@ export class GameScene extends BaseScene {
     this.systemManager.register(this.objectInteraction, 30);
     if (import.meta.env.DEV) {
       this.systemManager.register(new HeartbeatSystem());
-      window.__game = { store: gameContext.store, time: timeService, systems: this.systemManager };
+      window.__game = {
+        store: gameContext.store,
+        time: timeService,
+        systems: this.systemManager,
+        recipes: { all: getAllRecipes(), get: getRecipe, print: printRecipeTable },
+      };
       this.input.keyboard?.on('keydown-C', this.addCoinsKey);
       this.input.keyboard?.on('keydown-X', this.addXpKey);
       this.input.keyboard?.on('keydown-T', this.advanceTimeKey);
@@ -211,6 +234,8 @@ export class GameScene extends BaseScene {
     if (import.meta.env.DEV) {
       this.input.keyboard?.on('keydown-S', this.logSeatsKey);
       this.input.keyboard?.on('keydown-K', this.logStationsKey);
+      this.input.keyboard?.on('keydown-M', this.printRecipesKey);
+      eventBus.on(GameEvents.LEVEL_UP, this.logLevelUpRecipes);
       // TEMP: replaced by cooking UI in RG-12
       eventBus.on(GameEvents.OBJECT_CLICKED, this.handleObjectClicked);
     }

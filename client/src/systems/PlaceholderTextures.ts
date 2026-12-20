@@ -1,6 +1,7 @@
 import type Phaser from 'phaser';
 import { ImageKeys } from '@data/assetManifest';
 import type { ImageKey } from '@data/assetManifest';
+import { getAllRecipes } from '@data/recipeHelpers';
 import { PLACEHOLDER_COLORS, TILE_HEIGHT, TILE_WIDTH } from '../constants/gameConstants';
 
 const FLOOR_OUTLINE_WIDTH = 1;
@@ -28,6 +29,7 @@ const CUSTOMER_BODY_HEIGHT = 30;
 const CUSTOMER_BODY_CENTER_Y = 48;
 const CUSTOMER_SHADOW_WIDTH = 32;
 const CUSTOMER_SHADOW_HEIGHT = 8;
+const DISH_ICON_SIZE = 64;
 
 /** Generates simple runtime textures wherever no real asset has been loaded. */
 export function generatePlaceholderTextures(scene: Phaser.Scene): void {
@@ -146,6 +148,63 @@ export function generatePlaceholderTextures(scene: Phaser.Scene): void {
       .fillStyle(PLACEHOLDER_COLORS.BUTTON)
       .fillRoundedRect(0, 0, BUTTON_WIDTH, BUTTON_HEIGHT, TABLE_RADIUS);
   });
+  for (const recipe of getAllRecipes()) {
+    generate(scene, recipe.iconKey, DISH_ICON_SIZE, DISH_ICON_SIZE, (graphics) => {
+      drawDishIcon(graphics, recipe.id);
+    });
+  }
+}
+
+/** Returns the placeholder texture keys without requiring a Phaser scene. */
+export function getRecipeIconPlaceholderKeys(): ImageKey[] {
+  return getAllRecipes().map((recipe) => recipe.iconKey);
+}
+
+function drawDishIcon(graphics: Phaser.GameObjects.Graphics, recipeId: string): void {
+  const hue = recipeHue(recipeId);
+  const foodColor = hslToHex(hue, 0.62, 0.48);
+  graphics.fillStyle(0xd8d8d8, 0.28);
+  graphics.fillEllipse(32, 36, 54, 46);
+  graphics.fillStyle(0xffffff);
+  graphics.fillEllipse(32, 32, 52, 48);
+  graphics.lineStyle(2, 0xd9dfe4, 1);
+  graphics.strokeEllipse(32, 32, 46, 42);
+  graphics.fillStyle(foodColor);
+  graphics.fillEllipse(32, 31, 27, 21);
+  graphics.fillStyle(0xffffff, 0.3);
+  graphics.fillEllipse(27, 27, 7, 4);
+}
+
+function recipeHue(recipeId: string): number {
+  let hash = 0;
+  for (const character of recipeId) {
+    hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
+  }
+  return hash % 360;
+}
+
+function hslToHex(hue: number, saturation: number, lightness: number): number {
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+  const section = hue / 60;
+  const secondary = chroma * (1 - Math.abs((section % 2) - 1));
+  const offset = lightness - chroma / 2;
+  const [red, green, blue] =
+    section < 1
+      ? [chroma, secondary, 0]
+      : section < 2
+        ? [secondary, chroma, 0]
+        : section < 3
+          ? [0, chroma, secondary]
+          : section < 4
+            ? [0, secondary, chroma]
+            : section < 5
+              ? [secondary, 0, chroma]
+              : [chroma, 0, secondary];
+  return (
+    (Math.round((red + offset) * 255) << 16) |
+    (Math.round((green + offset) * 255) << 8) |
+    Math.round((blue + offset) * 255)
+  );
 }
 
 function drawFloorTile(graphics: Phaser.GameObjects.Graphics, color: number): void {

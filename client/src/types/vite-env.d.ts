@@ -1,6 +1,8 @@
 import type { GameStore } from '../systems/GameStore';
 import type { SystemManager } from '../systems/SystemManager';
 import type { TimeService } from '../systems/TimeService';
+import type { RecipeDefinition } from './recipes';
+import type { RecipeId } from '../data/recipes';
 
 declare global {
   interface Window {
@@ -8,6 +10,11 @@ declare global {
       store: GameStore;
       time: TimeService;
       systems: SystemManager;
+      recipes: {
+        all: ReadonlyArray<RecipeDefinition>;
+        get: (id: RecipeId) => Readonly<RecipeDefinition>;
+        print: () => void;
+      };
     };
   }
 }

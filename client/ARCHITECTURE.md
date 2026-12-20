@@ -73,3 +73,7 @@ The camera is constrained to the isometric map's inscribed diamond expanded by `
 | `Home` | Smoothly return to the initial centre and zoom |
 
 A pointer gesture that moves beyond the drag threshold is never treated as a click, including while placing objects. Plain left clicks in IDLE and PLACING modes retain their normal interaction. Later systems should call `CameraController.focusOn(gridPositionOrWorldPoint, { zoom, durationMs })` to focus the view and `setEnabled(false)` while a modal needs to capture camera input; user pan or zoom cancels an active focus transition.
+
+## Static game data
+
+Static catalogs live in `src/data`, use typed object literals with `as const satisfies Record<string, Definition>`, and derive their id union from catalog keys. Keep definitions and pure lookup/filter helpers out of scenes; scenes should consume the catalog or helper APIs rather than duplicate data. Add a recipe by adding a typed entry to `data/recipes.ts`, declaring its `dish_<id>` image key in `data/assetManifest.ts`, and running the catalog tests. Recipe durations are always milliseconds (`Milliseconds`); use `seconds`, `minutes`, or `hours` from `utils/time.ts` for readable values. Recipes remain static data: unlock availability derives from player level and is not stored in `GameState`.
