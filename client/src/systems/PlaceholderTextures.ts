@@ -11,7 +11,7 @@ const TABLE_TEXTURE_HEIGHT = TILE_HEIGHT + TABLE_HEIGHT;
 const TABLE_RADIUS = 8;
 const CHAIR_WIDTH = 40;
 const CHAIR_HEIGHT = 56;
-const STOVE_HEIGHT = 40;
+const STOVE_HEIGHT = 48;
 const STOVE_TEXTURE_HEIGHT = TILE_HEIGHT + STOVE_HEIGHT;
 const CUSTOMER_WIDTH = 48;
 const CUSTOMER_HEIGHT = 80;
@@ -42,6 +42,14 @@ export function generatePlaceholderTextures(scene: Phaser.Scene): void {
     drawDiamondPath(graphics);
     graphics.fillPath();
     graphics.lineStyle(HIGHLIGHT_OUTLINE_WIDTH, PLACEHOLDER_COLORS.HIGHLIGHT);
+    drawDiamondPath(graphics);
+    graphics.strokePath();
+  });
+  generate(scene, ImageKeys.WORK_CELL_MARKER, TILE_WIDTH, TILE_HEIGHT, (graphics) => {
+    graphics.fillStyle(0x2980ff, 0.3);
+    drawDiamondPath(graphics);
+    graphics.fillPath();
+    graphics.lineStyle(HIGHLIGHT_OUTLINE_WIDTH, 0x55aaff, 0.95);
     drawDiamondPath(graphics);
     graphics.strokePath();
   });
@@ -89,27 +97,11 @@ export function generatePlaceholderTextures(scene: Phaser.Scene): void {
   generate(scene, ImageKeys.CHAIR_BACK, CHAIR_WIDTH, CHAIR_HEIGHT, (graphics) => {
     drawChair(graphics, true);
   });
-  generate(scene, ImageKeys.STOVE, TILE_WIDTH, STOVE_TEXTURE_HEIGHT, (graphics) => {
-    drawBlock(
-      graphics,
-      STOVE_TEXTURE_HEIGHT,
-      PLACEHOLDER_COLORS.STOVE_LEFT,
-      PLACEHOLDER_COLORS.STOVE_RIGHT,
-      PLACEHOLDER_COLORS.STOVE,
-    );
-    graphics.fillStyle(PLACEHOLDER_COLORS.BURNER);
-    graphics.fillEllipse(
-      TILE_WIDTH / 2 - BURNER_OFFSET,
-      TILE_HEIGHT / 2,
-      BURNER_WIDTH,
-      BURNER_HEIGHT,
-    );
-    graphics.fillEllipse(
-      TILE_WIDTH / 2 + BURNER_OFFSET,
-      TILE_HEIGHT / 2,
-      BURNER_WIDTH,
-      BURNER_HEIGHT,
-    );
+  generate(scene, ImageKeys.STOVE_FRONT, TILE_WIDTH, STOVE_TEXTURE_HEIGHT, (graphics) => {
+    drawStove(graphics, false);
+  });
+  generate(scene, ImageKeys.STOVE_BACK, TILE_WIDTH, STOVE_TEXTURE_HEIGHT, (graphics) => {
+    drawStove(graphics, true);
   });
   generate(scene, ImageKeys.CUSTOMER, CUSTOMER_WIDTH, CUSTOMER_HEIGHT, (graphics) => {
     graphics.fillStyle(PLACEHOLDER_COLORS.CUSTOMER_SHADOW, 0.45);
@@ -196,6 +188,50 @@ function drawBlock(
   graphics.fillStyle(topColor);
   drawDiamondPath(graphics, width, footprintHeight);
   graphics.fillPath();
+}
+
+function drawStove(graphics: Phaser.GameObjects.Graphics, back: boolean): void {
+  drawBlock(
+    graphics,
+    STOVE_TEXTURE_HEIGHT,
+    PLACEHOLDER_COLORS.STOVE_LEFT,
+    PLACEHOLDER_COLORS.STOVE_RIGHT,
+    PLACEHOLDER_COLORS.STOVE,
+  );
+  graphics.fillStyle(PLACEHOLDER_COLORS.BURNER);
+  graphics.fillEllipse(
+    TILE_WIDTH / 2 - BURNER_OFFSET,
+    TILE_HEIGHT / 2,
+    BURNER_WIDTH,
+    BURNER_HEIGHT,
+  );
+  graphics.fillEllipse(
+    TILE_WIDTH / 2 + BURNER_OFFSET,
+    TILE_HEIGHT / 2,
+    BURNER_WIDTH,
+    BURNER_HEIGHT,
+  );
+  if (back) return;
+
+  graphics.fillStyle(0xadb3b8);
+  drawPolygon(graphics, [
+    { x: 7, y: 76 },
+    { x: 27, y: 86 },
+    { x: 27, y: 98 },
+    { x: 7, y: 88 },
+  ]);
+  drawPolygon(graphics, [
+    { x: 101, y: 86 },
+    { x: 121, y: 76 },
+    { x: 121, y: 88 },
+    { x: 101, y: 98 },
+  ]);
+  graphics.fillStyle(0x24282c);
+  graphics.fillCircle(17, 83, 3);
+  graphics.fillCircle(111, 83, 3);
+  graphics.fillStyle(0xd5d9dc);
+  graphics.fillCircle(17, 83, 1);
+  graphics.fillCircle(111, 83, 1);
 }
 
 function drawChair(graphics: Phaser.GameObjects.Graphics, showBackrest: boolean): void {

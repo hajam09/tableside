@@ -11,6 +11,7 @@ import type { GameStore } from '../GameStore';
 import type { GridModel } from '../grid/GridModel';
 import type { PlaceableEntityFactory, PlaceableEntityHandle } from '../../entities/EntityFactory';
 import { SeatingModel } from './SeatingModel';
+import { StationModel } from './StationModel';
 
 export const SELL_REFUND_RATIO = 0.5;
 
@@ -21,11 +22,12 @@ export type RestaurantPlacementResult =
 /** Keeps the serialisable restaurant state, derived grid occupancy, and entities aligned. */
 export class RestaurantSystem extends BaseSystem {
   readonly seating = new SeatingModel();
+  readonly stations = new StationModel();
   private readonly entities = new Map<string, PlaceableEntityHandle>();
   private readonly seatCounts = new Map<string, number>();
   private subscribed = false;
 
-  private readonly handleGridChange = (): void => this.rebuildSeating();
+  private readonly handleGridChange = (): void => this.rebuildDerivedModels();
 
   constructor(
     private readonly store: GameStore,
@@ -40,6 +42,7 @@ export class RestaurantSystem extends BaseSystem {
       eventBus.on(GameEvents.GRID_OBJECT_PLACED, this.handleGridChange);
       eventBus.on(GameEvents.GRID_OBJECT_REMOVED, this.handleGridChange);
       eventBus.on(GameEvents.GRID_OBJECT_MOVED, this.handleGridChange);
+      eventBus.on(GameEvents.GRID_AREA_UNLOCKED, this.handleGridChange);
       this.subscribed = true;
     }
     this.rebuildFromState();
@@ -67,7 +70,9 @@ export class RestaurantSystem extends BaseSystem {
       origin: { ...origin },
       orientation,
       facing:
-        definition.category === ObjectCategory.CHAIR ? (facing ?? Direction.SE) : null,
+        definition.category === ObjectCategory.CHAIR || definition.station
+          ? (facing ?? Direction.SE)
+          : null,
     };
     if (!this.store.spendCoins(definition.cost)) {
       return { success: false, reason: 'INSUFFICIENT_FUNDS' };
@@ -92,7 +97,7 @@ export class RestaurantSystem extends BaseSystem {
         return result;
       }
       placed = true;
-      entity = this.entityFactory.create(record, this.grid);
+      entity = this.entityFactory.create(record, this.grid, this.stations);
       this.entities.set(id, entity);
       return { success: true };
     } catch (error) {
@@ -136,9 +141,16 @@ export class RestaurantSystem extends BaseSystem {
       if (!result.success) {
         throw new Error(`Unable to rebuild placed object "${record.id}": ${result.reason}.`);
       }
-      this.entities.set(record.id, this.entityFactory.create(record, this.grid));
     }
-    this.rebuildSeating();
+    this.rebuildDerivedModels();
+    for (const record of this.store.getState().restaurant.objects) {
+      if (this.grid.getObject(record.id)) {
+        this.entities.set(
+          record.id,
+          this.entityFactory.create(record, this.grid, this.stations),
+        );
+      }
+    }
   }
 
   destroy(): void {
@@ -146,14 +158,22 @@ export class RestaurantSystem extends BaseSystem {
       eventBus.off(GameEvents.GRID_OBJECT_PLACED, this.handleGridChange);
       eventBus.off(GameEvents.GRID_OBJECT_REMOVED, this.handleGridChange);
       eventBus.off(GameEvents.GRID_OBJECT_MOVED, this.handleGridChange);
+      eventBus.off(GameEvents.GRID_AREA_UNLOCKED, this.handleGridChange);
       this.subscribed = false;
     }
     for (const entity of this.entities.values()) entity.destroyEntity();
     this.entities.clear();
   }
 
-  private rebuildSeating(): void {
+  private rebuildDerivedModels(): void {
     this.seating.rebuild(this.grid, this.store.getState().restaurant.objects);
+    const changedStationIds = this.stations.rebuild(
+      this.grid,
+      this.store.getState().restaurant.objects,
+    );
+    if (changedStationIds.length > 0) {
+      eventBus.emit(GameEvents.STATIONS_CHANGED, { stationIds: changedStationIds });
+    }
     const nextCounts = new Map<string, number>();
     for (const record of this.store.getState().restaurant.objects) {
       const definition = getObjectDef(record.defId);

@@ -4,6 +4,7 @@ import { GameEvents } from '../constants/events';
 import { eventBus } from './EventBus';
 import { timeService } from './TimeService';
 import type { DeepReadonly, GameState, PlacedObjectRecord } from '../types/gameState';
+import { getObjectDef } from '../data/objects';
 
 type Selector<T> = (state: GameState) => T;
 type Listener<T> = (value: T, previous: T) => void;
@@ -63,6 +64,12 @@ export class GameStore {
   }
 
   addPlacedObject(record: PlacedObjectRecord): boolean {
+    if (getObjectDef(record.defId).station && record.facing === null) {
+      const message = `GameStore cannot add station "${record.id}" without a facing.`;
+      if (import.meta.env.DEV) throw new Error(message);
+      console.warn(message);
+      return false;
+    }
     if (!record.id || this.state.restaurant.objects.some((object) => object.id === record.id)) {
       const message = `GameStore cannot add placed object with duplicate or empty id "${record.id}".`;
       if (import.meta.env.DEV) {
@@ -131,6 +138,11 @@ export class GameStore {
   }
 
   replaceState(state: GameState): void {
+    for (const record of state.restaurant.objects) {
+      if (getObjectDef(record.defId).station && record.facing === null) {
+        throw new Error(`GameStore cannot restore station "${record.id}" without a facing.`);
+      }
+    }
     this.state = freezeState(cloneState(state));
     this.notifySubscriptions();
   }

@@ -1,6 +1,7 @@
 import type { Milliseconds } from '../types';
 import type { GridBounds, GridObjectInfo } from '../types/grid';
 import type { GridPosition } from '../types';
+import type { ObjectCategory, ObjectDefId } from '../data/objects';
 
 export enum GameEvents {
   GAME_READY = 'GAME_READY',
@@ -16,6 +17,8 @@ export enum GameEvents {
   GRID_OBJECT_MOVED = 'GRID_OBJECT_MOVED',
   GRID_AREA_UNLOCKED = 'GRID_AREA_UNLOCKED',
   TABLE_SEATS_CHANGED = 'TABLE_SEATS_CHANGED',
+  STATIONS_CHANGED = 'STATIONS_CHANGED',
+  OBJECT_CLICKED = 'OBJECT_CLICKED',
 }
 
 export interface GameEventPayloads {
@@ -50,4 +53,11 @@ export interface GameEventPayloads {
     positions: readonly GridPosition[];
   };
   [GameEvents.TABLE_SEATS_CHANGED]: { tableId: string; seatCount: number };
+  [GameEvents.STATIONS_CHANGED]: { stationIds: string[] };
+  [GameEvents.OBJECT_CLICKED]: {
+    objectId: string;
+    defId: ObjectDefId;
+    category: ObjectCategory;
+    cell: GridPosition;
+  };
 }

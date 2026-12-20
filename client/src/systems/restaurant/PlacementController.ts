@@ -5,12 +5,18 @@ import type { ObjectDefId } from '../../data/objects';
 import { ImageKeys } from '../../data/assetManifest';
 import type { GridPosition } from '../../types';
 import type { Orientation } from '../../types/grid';
-import { Direction, DIRECTION_DELTA, rotateDirectionCW } from '../../utils/direction';
+import {
+  Direction,
+  DIRECTION_DELTA,
+  getFacingTexture,
+  rotateDirectionCW,
+} from '../../utils/direction';
 import { placeOnGrid } from '../../utils/isoSprite';
 import { BaseSystem } from '../BaseSystem';
 import type { GameStore } from '../GameStore';
 import { GridSystem } from '../grid/GridSystem';
 import { RestaurantSystem, type RestaurantPlacementResult } from './RestaurantSystem';
+import { StationStatus } from './StationModel';
 
 type PlacementMode = { kind: 'IDLE' } | { kind: 'PLACING'; defId: ObjectDefId };
 
@@ -73,11 +79,28 @@ export class PlacementController extends BaseSystem {
   }
 
   update(): void {
-    if (this.mode.kind !== 'PLACING') return;
     const position = this.gridSystem.getHoveredCell();
+    if (this.mode.kind !== 'PLACING') {
+      this.gridSystem.renderer.hideMarker('placement-work-cell');
+      const occupant = position && this.gridSystem.model.getOccupant(position);
+      const station = occupant ? this.restaurant.stations.getStation(occupant) : undefined;
+      if (station) {
+        this.showWorkCell(
+          station.workCell,
+          station.status === StationStatus.READY,
+          'hover-work-cell',
+        );
+      } else {
+        this.gridSystem.renderer.hideMarker('hover-work-cell');
+      }
+      return;
+    }
+
+    this.gridSystem.renderer.hideMarker('hover-work-cell');
     if (!position) {
       this.ghost?.setVisible(false);
       this.gridSystem.renderer.hidePreview();
+      this.gridSystem.renderer.hideMarker('placement-work-cell');
       this.lastHoverKey = null;
       return;
     }
@@ -103,6 +126,17 @@ export class PlacementController extends BaseSystem {
     if (this.ghost) {
       placeOnGrid(this.ghost, position, 'object');
       this.ghost.setVisible(true);
+    }
+    if (definition.station) {
+      const delta = DIRECTION_DELTA[this.facing];
+      const workCell = { col: position.col + delta.col, row: position.row + delta.row };
+      this.showWorkCell(
+        workCell,
+        this.gridSystem.model.isWalkable(workCell),
+        'placement-work-cell',
+      );
+    } else {
+      this.gridSystem.renderer.hideMarker('placement-work-cell');
     }
   }
 
@@ -134,13 +168,15 @@ export class PlacementController extends BaseSystem {
     this.lastHoverKey = null;
     this.ghost?.destroy();
     this.ghost = undefined;
+    this.gridSystem.renderer.hideMarker('placement-work-cell');
+    this.gridSystem.renderer.hideMarker('hover-work-cell');
     this.gridSystem.renderer.hidePreview();
   }
 
   rotate(): void {
     if (this.mode.kind !== 'PLACING') return;
     const definition = getObjectDef(this.mode.defId);
-    if (definition.category === ObjectCategory.CHAIR) {
+    if (definition.category === ObjectCategory.CHAIR || definition.station) {
       this.facing = rotateDirectionCW(this.facing);
       this.updateGhostTexture();
     } else if (definition.footprint.cols !== definition.footprint.rows) {
@@ -162,9 +198,19 @@ export class PlacementController extends BaseSystem {
       this.mode.defId,
       position,
       this.orientation,
-      definition.category === ObjectCategory.CHAIR ? this.facing : undefined,
+      definition.category === ObjectCategory.CHAIR || definition.station
+        ? this.facing
+        : undefined,
     );
-    if (!result.success) this.showFailure(result);
+    if (!result.success) {
+      this.showFailure(result);
+    } else if (definition.station) {
+      const objectId = this.gridSystem.model.getOccupant(position);
+      const station = objectId ? this.restaurant.stations.getStation(objectId) : undefined;
+      if (station?.status === StationStatus.BLOCKED) {
+        this.showMessage('Stove placed, but its work cell is blocked');
+      }
+    }
   }
 
   private findAdjacentTableFacing(position: GridPosition): Direction | null {
@@ -183,7 +229,7 @@ export class PlacementController extends BaseSystem {
   private updateGhostTexture(): void {
     if (!this.ghost || this.mode.kind !== 'PLACING') return;
     const definition = getObjectDef(this.mode.defId);
-    if (definition.category !== ObjectCategory.CHAIR) {
+    if (definition.category !== ObjectCategory.CHAIR && !definition.station) {
       this.ghost
         .setTexture(definition.textureKey)
         .setFlipX(
@@ -191,10 +237,10 @@ export class PlacementController extends BaseSystem {
         );
       return;
     }
-    const front = this.facing === Direction.SE || this.facing === Direction.SW;
-    this.ghost
-      .setTexture(front ? ImageKeys.CHAIR_FRONT : ImageKeys.CHAIR_BACK)
-      .setFlipX(this.facing === Direction.SW || this.facing === Direction.NW);
+    const texture = definition.station
+      ? getFacingTexture(this.facing, ImageKeys.STOVE_FRONT, ImageKeys.STOVE_BACK)
+      : getFacingTexture(this.facing);
+    this.ghost.setTexture(texture.textureKey).setFlipX(texture.flipX);
   }
 
   private showFailure(result: Exclude<RestaurantPlacementResult, { success: true }>): void {
@@ -204,10 +250,23 @@ export class PlacementController extends BaseSystem {
         : result.reason === 'LEVEL_TOO_LOW'
           ? 'Level too low'
           : `Cannot place here: ${result.reason.toLowerCase().replaceAll('_', ' ')}`;
+    this.showMessage(message);
+  }
+
+  private showMessage(message: string): void {
     this.toastTimer?.remove(false);
     this.toast?.setText(message).setVisible(true);
     this.toastTimer = this.scene.time.delayedCall(TOAST_DURATION_MS, () => {
       this.toast?.setVisible(false);
     });
+  }
+
+  private showWorkCell(cell: GridPosition, walkable: boolean, id: string): void {
+    this.gridSystem.renderer.showMarker(
+      cell,
+      ImageKeys.WORK_CELL_MARKER,
+      id,
+      walkable ? 0x318cff : 0xf04444,
+    );
   }
 }

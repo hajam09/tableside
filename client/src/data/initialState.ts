@@ -6,8 +6,8 @@ export const STARTING_COINS = 500;
 export const STARTING_GEMS = 5;
 export const STARTING_LEVEL = 1;
 export const STARTING_XP = 0;
-// Incremented for the new serialisable restaurant object slice.
-export const SAVE_VERSION = 2;
+// Incremented because stove records and their required facing add station data.
+export const SAVE_VERSION = 3;
 
 export const STARTER_OBJECTS: readonly PlacedObjectRecord[] = [
   {
@@ -30,6 +30,13 @@ export const STARTER_OBJECTS: readonly PlacedObjectRecord[] = [
     origin: { col: 5, row: 4 },
     orientation: 0,
     facing: Direction.SW,
+  },
+  {
+    id: 'starter-stove',
+    defId: 'stove_basic',
+    origin: { col: 3, row: 3 },
+    orientation: 0,
+    facing: Direction.SE,
   },
 ];
 

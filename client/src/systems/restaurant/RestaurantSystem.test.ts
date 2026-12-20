@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { STARTING_LAYOUT } from '../../data/layouts';
 import { createInitialState } from '../../data/initialState';
+import { GameEvents } from '../../constants/events';
+import { eventBus } from '../EventBus';
+import { Direction } from '../../utils/direction';
 import { GameStore } from '../GameStore';
 import { GridModel } from '../grid/GridModel';
 import { RestaurantSystem } from './RestaurantSystem';
@@ -49,6 +52,28 @@ describe('RestaurantSystem', () => {
     system.rebuildFromState();
     expect(grid.getAllObjects()).toHaveLength(1);
     expect(factory.create).toHaveBeenCalledTimes(4);
+    system.destroy();
+  });
+
+  it('recomputes station status and emits changes when work cells are occupied or cleared', () => {
+    const { system } = setup();
+    let nextId = 0;
+    vi.stubGlobal('crypto', { randomUUID: () => `placed-${++nextId}` });
+    const changed: string[][] = [];
+    const listener = (payload: { stationIds: string[] }): void => {
+      changed.push(payload.stationIds);
+    };
+    eventBus.on(GameEvents.STATIONS_CHANGED, listener);
+
+    expect(system.tryPlace('stove_basic', { col: 3, row: 3 }, 0, Direction.SE).success).toBe(true);
+    expect(system.stations.getStation('placed-1')?.status).toBe('READY');
+    expect(system.tryPlace('table_small', { col: 4, row: 3 }, 0).success).toBe(true);
+    expect(system.stations.getStation('placed-1')?.status).toBe('BLOCKED');
+    expect(changed.some((ids) => ids.includes('placed-1'))).toBe(true);
+    expect(system.remove('placed-2')).toBe(true);
+    expect(system.stations.getStation('placed-1')?.status).toBe('READY');
+
+    eventBus.off(GameEvents.STATIONS_CHANGED, listener);
     system.destroy();
   });
 

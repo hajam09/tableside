@@ -5,7 +5,12 @@ import type { Footprint } from '../types/grid';
 export enum ObjectCategory {
   TABLE = 'TABLE',
   CHAIR = 'CHAIR',
-  // STOVE is added in RG-7; DECOR is added in a later ticket.
+  STOVE = 'STOVE',
+  // DECOR is added in a later ticket.
+}
+
+export enum StationType {
+  STOVE = 'STOVE',
 }
 
 export interface ObjectDefinition {
@@ -18,6 +23,7 @@ export interface ObjectDefinition {
   unlockLevel: number;
   textureKey: ImageKey;
   maxSeats?: number;
+  station?: { type: StationType; slots: number };
 }
 
 export const OBJECT_CATALOG = {
@@ -53,6 +59,17 @@ export const OBJECT_CATALOG = {
     cost: 20,
     unlockLevel: 1,
     textureKey: ImageKeys.CHAIR_FRONT,
+  },
+  stove_basic: {
+    id: 'stove_basic',
+    name: 'Basic stove',
+    category: ObjectCategory.STOVE,
+    footprint: { cols: 1, rows: 1 },
+    blocksMovement: true,
+    cost: 150,
+    unlockLevel: 1,
+    textureKey: ImageKeys.STOVE_FRONT,
+    station: { type: StationType.STOVE, slots: 2 },
   },
 } as const satisfies Record<string, ObjectDefinition>;
 

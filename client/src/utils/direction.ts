@@ -1,3 +1,6 @@
+import { ImageKeys } from '../data/assetManifest';
+import type { ImageKey } from '../data/assetManifest';
+
 export enum Direction {
   NE = 'NE',
   SE = 'SE',
@@ -21,4 +24,15 @@ export function rotateDirectionCW(direction: Direction): Direction {
 
 export function oppositeDirection(direction: Direction): Direction {
   return rotateDirectionCW(rotateDirectionCW(direction));
+}
+
+export function getFacingTexture(
+  facing: Direction,
+  frontTextureKey: ImageKey = ImageKeys.CHAIR_FRONT,
+  backTextureKey: ImageKey = ImageKeys.CHAIR_BACK,
+): { textureKey: ImageKey; flipX: boolean } {
+  return {
+    textureKey: facing === Direction.SE || facing === Direction.SW ? frontTextureKey : backTextureKey,
+    flipX: facing === Direction.SW || facing === Direction.NW,
+  };
 }

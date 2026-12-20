@@ -3,6 +3,7 @@ import { GameEvents } from '../../constants/events';
 import { DepthLayer } from '../../constants/depth';
 import { GRID_COLS, GRID_ROWS, TILE_HEIGHT, TILE_WIDTH } from '../../constants/gameConstants';
 import { ImageKeys } from '../../data/assetManifest';
+import type { ImageKey } from '../../data/assetManifest';
 import { CellState } from '../../types/grid';
 import type { Footprint, Orientation } from '../../types/grid';
 import type { GridPosition } from '../../types';
@@ -22,8 +23,10 @@ interface Preview {
 export class GridRenderer {
   private readonly floorGroup: Phaser.GameObjects.Group;
   private readonly previewGroup: Phaser.GameObjects.Group;
+  private readonly markerGroup: Phaser.GameObjects.Group;
   private readonly floorTiles = new Map<string, Phaser.GameObjects.Image>();
   private readonly previewTiles: Phaser.GameObjects.Image[] = [];
+  private readonly markers = new Map<string, Phaser.GameObjects.Image>();
   private readonly gridLines: Phaser.GameObjects.Graphics;
   private hoveredCell: GridPosition | null = null;
   private preview: Preview | null = null;
@@ -36,6 +39,7 @@ export class GridRenderer {
   ) {
     this.floorGroup = scene.add.group();
     this.previewGroup = scene.add.group();
+    this.markerGroup = scene.add.group();
     this.gridLines = scene.add.graphics().setDepth(DepthLayer.FLOOR_DECOR).setVisible(false);
     this.subscribeToModel();
   }
@@ -71,6 +75,28 @@ export class GridRenderer {
   hidePreview(): void {
     this.preview = null;
     this.renderHover();
+  }
+
+  /** Shows a reusable marker sprite identified by a caller-owned id. */
+  showMarker(
+    cell: GridPosition,
+    textureKey: ImageKey,
+    id: string,
+    tint = 0xffffff,
+  ): void {
+    let marker = this.markers.get(id);
+    if (!marker) {
+      marker = this.scene.add.image(0, 0, textureKey);
+      this.markerGroup.add(marker);
+      this.markers.set(id, marker);
+    }
+    marker.setTexture(textureKey).setTint(tint).setAlpha(0.7);
+    placeOnGrid(marker, cell, 'floor', DepthLayer.FLOOR_DECOR);
+    marker.setVisible(true);
+  }
+
+  hideMarker(id: string): void {
+    this.markers.get(id)?.setVisible(false);
   }
 
   /** Updates the current hovered cell and redraws its preview or single-tile highlight. */
@@ -118,9 +144,11 @@ export class GridRenderer {
     eventBus.off(GameEvents.GRID_AREA_UNLOCKED, this.handleGridChange);
     this.floorGroup.clear(true, true);
     this.previewGroup.clear(true, true);
+    this.markerGroup.clear(true, true);
     this.gridLines.destroy();
     this.floorTiles.clear();
     this.previewTiles.length = 0;
+    this.markers.clear();
   }
 
   private subscribeToModel(): void {

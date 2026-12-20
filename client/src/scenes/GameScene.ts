@@ -24,6 +24,8 @@ import { RestaurantSystem } from '@systems/restaurant/RestaurantSystem';
 import { PlacementController } from '@systems/restaurant/PlacementController';
 import { EntityFactory } from '@entities/EntityFactory';
 import { getObjectDef, ObjectCategory } from '@data/objects';
+import { ObjectInteractionSystem } from '@systems/restaurant/ObjectInteractionSystem';
+import { StationStatus } from '@systems/restaurant/StationModel';
 const DEBUG_TEXT_STYLE: Phaser.Types.GameObjects.Text.TextStyle = {
   fontFamily: 'Arial, sans-serif',
   fontSize: '16px',
@@ -36,6 +38,7 @@ export class GameScene extends BaseScene {
   private toolText?: Phaser.GameObjects.Text;
   private restaurantSystem?: RestaurantSystem;
   private placementController?: PlacementController;
+  private objectInteraction?: ObjectInteractionSystem;
   private debugText?: Phaser.GameObjects.Text;
   private systemManager?: SystemManager;
   private hiddenAt: number | null = null;
@@ -57,9 +60,41 @@ export class GameScene extends BaseScene {
     if (event.code === 'Digit1') this.placementController.startPlacing('table_small');
     if (event.code === 'Digit2') this.placementController.startPlacing('table_large');
     if (event.code === 'Digit3') this.placementController.startPlacing('chair_basic');
+    if (event.code === 'Digit4') this.placementController.startPlacing('stove_basic');
   };
   private readonly logSeatsKey = (): void => {
     if (import.meta.env.DEV) console.log(this.restaurantSystem?.seating.getAllSeats() ?? []);
+  };
+  private readonly logStationsKey = (): void => {
+    if (import.meta.env.DEV) console.log(this.restaurantSystem?.stations.getStations() ?? []);
+  };
+  private readonly handleObjectPointerDown = (pointer: Phaser.Input.Pointer): void => {
+    if (pointer.button === 0) {
+      this.objectInteraction?.handleClick(this.gridSystem?.getHoveredCell() ?? null);
+    }
+  };
+  private readonly handleObjectClicked = (payload: {
+    objectId: string;
+    category: ObjectCategory;
+    cell: GridPosition;
+  }): void => {
+    if (payload.category !== ObjectCategory.STOVE || !this.restaurantSystem) return;
+    const station = this.restaurantSystem.stations.getStation(payload.objectId);
+    if (!station) return;
+    console.info('[Station clicked]', station);
+    const world = gridToWorld(payload.cell);
+    const text = this.add
+      .text(
+        world.x,
+        world.y - 48,
+        station.status === StationStatus.READY
+          ? `Stove: ${station.slots} slots, READY`
+          : `Stove: ${station.slots} slots, BLOCKED`,
+        { fontFamily: 'Arial, sans-serif', fontSize: '14px', color: '#ffffff' },
+      )
+      .setOrigin(0.5)
+      .setDepth(DepthLayer.EFFECT);
+    this.time.delayedCall(1_500, () => text.destroy());
   };
   private readonly toggleGridLinesKey = (): void => {
     if (this.gridSystem) {
@@ -87,12 +122,16 @@ export class GameScene extends BaseScene {
     this.input.keyboard?.off('keydown-U', this.unlockAllKey);
     this.input.keyboard?.off('keydown', this.handlePlacementHotkeys);
     this.input.keyboard?.off('keydown-S', this.logSeatsKey);
+    this.input.keyboard?.off('keydown-K', this.logStationsKey);
+    this.input.off('pointerdown', this.handleObjectPointerDown);
+    eventBus.off(GameEvents.OBJECT_CLICKED, this.handleObjectClicked);
     this.debugUnsubscribe?.();
     this.debugUnsubscribe = undefined;
     this.systemManager?.destroyAll();
     this.gridSystem = undefined;
     this.restaurantSystem = undefined;
     this.placementController = undefined;
+    this.objectInteraction = undefined;
     if (gameContext.systemManager === this.systemManager) {
       gameContext.systemManager = null;
     }
@@ -149,9 +188,15 @@ export class GameScene extends BaseScene {
       this.restaurantSystem,
       gameContext.store,
     );
+    this.objectInteraction = new ObjectInteractionSystem(
+      this.gridSystem.model,
+      (id) => gameContext.store.getPlacedObject(id),
+      () => (this.placementController?.getCurrentTool() ?? null) !== null,
+    );
     this.systemManager.register(this.gridSystem);
     this.systemManager.register(this.restaurantSystem, 10);
     this.systemManager.register(this.placementController, 20);
+    this.systemManager.register(this.objectInteraction, 30);
     if (import.meta.env.DEV) {
       this.systemManager.register(new HeartbeatSystem());
       window.__game = { store: gameContext.store, time: timeService, systems: this.systemManager };
@@ -176,7 +221,13 @@ export class GameScene extends BaseScene {
 
     // TEMP: replaced by shop in RG-27
     this.input.keyboard?.on('keydown', this.handlePlacementHotkeys);
-    if (import.meta.env.DEV) this.input.keyboard?.on('keydown-S', this.logSeatsKey);
+    if (import.meta.env.DEV) {
+      this.input.keyboard?.on('keydown-S', this.logSeatsKey);
+      this.input.keyboard?.on('keydown-K', this.logStationsKey);
+      // TEMP: replaced by cooking UI in RG-12
+      eventBus.on(GameEvents.OBJECT_CLICKED, this.handleObjectClicked);
+    }
+    this.input.on('pointerdown', this.handleObjectPointerDown);
     this.input.keyboard?.on('keydown-G', this.toggleGridLinesKey);
     this.input.keyboard?.on('keydown-U', this.unlockAllKey);
 
@@ -205,7 +256,11 @@ export class GameScene extends BaseScene {
     const seatCount = isTable
       ? this.restaurantSystem.seating.getSeatsForTable(record.id).length
       : 'no table';
-    this.toolText.setText(this.getToolStatus(String(seatCount)));
+    const station = occupant ? this.restaurantSystem.stations.getStation(occupant) : undefined;
+    const stationStatus = station
+      ? `${station.status} work (${station.workCell.col},${station.workCell.row}) slots ${station.slots}`
+      : 'no station';
+    this.toolText.setText(this.getToolStatus(String(seatCount), stationStatus));
   }
 
   private createDebugPanel(store: GameStore): void {
@@ -226,10 +281,10 @@ export class GameScene extends BaseScene {
     );
   }
 
-  private getToolStatus(seats: string): string {
+  private getToolStatus(seats: string, station = 'no station'): string {
     const tool = this.placementController?.getCurrentTool() ?? 'none';
     const coins = gameContext.store.getState().player.coins;
-    return `Tool: ${tool}  Coins: ${coins}  Seats: ${seats}`;
+    return `Tool: ${tool}  Coins: ${coins}  Seats: ${seats}  Station: ${station}`;
   }
 }
 

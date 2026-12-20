@@ -74,11 +74,24 @@ describe('GameStore', () => {
     expect(store.addPlacedObject(record)).toBe(true);
     expect(store.getPlacedObject(record.id)).toEqual(record);
     expect(() => store.addPlacedObject(record)).toThrow(/duplicate or empty id/);
-    expect(store.getState().restaurant.objects).toHaveLength(4);
+    expect(store.getState().restaurant.objects).toHaveLength(5);
     expect(store.removePlacedObject(record.id)).toBe(true);
     expect(store.removePlacedObject(record.id)).toBe(false);
     expect(store.getPlacedObject(record.id)).toBeUndefined();
-    expect(store.getState().restaurant.objects).toHaveLength(3);
+    expect(store.getState().restaurant.objects).toHaveLength(4);
+  });
+
+  it('rejects station records without a facing', () => {
+    expect(() =>
+      store.addPlacedObject({
+        id: 'stove-null-facing',
+        defId: 'stove_basic',
+        origin: { col: 3, row: 3 },
+        orientation: 0,
+        facing: null,
+      }),
+    ).toThrow(/without a facing/);
+    expect(store.getState().restaurant.objects).toHaveLength(4);
   });
 
   it('notifies only when the selected value changes and supports unsubscribe', () => {
