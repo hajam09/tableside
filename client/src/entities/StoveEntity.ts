@@ -16,12 +16,16 @@ export class StoveEntity extends PlaceableEntity {
   private readonly handleStationsChanged = (payload: { stationIds: string[] }): void => {
     if (payload.stationIds.includes(this.stationId)) this.refreshIndicator();
   };
+  private readonly handleCookingJobsChanged = (payload: { stationObjectId: string }): void => {
+    if (payload.stationObjectId === this.stationId) this.refreshIndicator();
+  };
 
   constructor(
     scene: Phaser.Scene,
     record: PlacedObjectRecord,
     grid: GridModel,
     private readonly stations?: StationModel,
+    private readonly getCookingJobCount: (stationObjectId: string) => number = () => 0,
   ) {
     const facing = record.facing ?? Direction.SE;
     const texture = getFacingTexture(facing, ImageKeys.STOVE_FRONT, ImageKeys.STOVE_BACK);
@@ -42,18 +46,21 @@ export class StoveEntity extends PlaceableEntity {
       .setDepth(this.depth + DepthLayer.EFFECT)
       .setVisible(false);
     eventBus.on(GameEvents.STATIONS_CHANGED, this.handleStationsChanged);
+    eventBus.on(GameEvents.COOKING_JOBS_CHANGED, this.handleCookingJobsChanged);
     this.refreshIndicator();
   }
 
   override destroyEntity(): void {
     eventBus.off(GameEvents.STATIONS_CHANGED, this.handleStationsChanged);
+    eventBus.off(GameEvents.COOKING_JOBS_CHANGED, this.handleCookingJobsChanged);
     this.blockedIndicator.destroy();
     this.destroy(true);
   }
 
   private refreshIndicator(): void {
     this.blockedIndicator.setVisible(
-      this.stations?.getStation(this.stationId)?.status === StationStatus.BLOCKED,
+      this.stations?.getStation(this.stationId)?.status === StationStatus.BLOCKED &&
+        this.getCookingJobCount(this.stationId) === 0,
     );
   }
 }

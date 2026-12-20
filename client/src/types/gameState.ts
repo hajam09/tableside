@@ -2,6 +2,7 @@ import type { ObjectDefId } from '../data/objects';
 import type { Orientation } from './grid';
 import type { Direction } from '../utils/direction';
 import type { GridPosition } from './index';
+import type { CookingJob } from './cooking';
 
 export interface PlacedObjectRecord {
   id: string;
@@ -45,7 +46,8 @@ export interface GameState {
     objects: Partial<Record<ObjectDefId, number>>;
   };
   stats: PlayerStats;
-  // Future slices: cooking and customers.
+  cooking: { jobs: CookingJob[] };
+  // Future slice: customers.
 }
 
 export type DeepReadonly<T> = T extends (...args: never[]) => unknown

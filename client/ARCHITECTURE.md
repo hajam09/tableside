@@ -93,3 +93,21 @@ A pointer gesture that moves beyond the drag threshold is never treated as a cli
 Static catalogs live in `src/data`, use typed object literals with `as const satisfies Record<string, Definition>`, and derive their id union from catalog keys. Keep definitions and pure lookup/filter helpers out of scenes; scenes should consume the catalog or helper APIs rather than duplicate data. Add a recipe by adding a typed entry to `data/recipes.ts`, declaring its `dish_<id>` image key in `data/assetManifest.ts`, and running the catalog tests. Recipe durations are always milliseconds (`Milliseconds`); use `seconds`, `minutes`, or `hours` from `utils/time.ts` for readable values. Recipes remain static data: unlock availability derives from player level and is not stored in `GameState`.
 
 Placeable/shop items extend the same `ObjectDefinition` catalog in `data/objects.ts`; it owns the display name and description, category/tab, footprint, movement blocking, coin cost, unlock level, texture and icon keys, sort order, optional tint/ambience, and table-seat or station-slot metadata. `purchasable` is explicit per item. Placeholder variants should reuse a base texture and define a tint instead of introducing a new texture; unique silhouettes such as the family table, plant, lamp and fountain use a catalog texture key. To add an item, add its catalog entry, add its `icon_<id>` key to `data/assetManifest.ts`, provide a texture key only when needed, and run catalog, placement and entity tests. `getShopTab` determines placement in TABLES, CHAIRS, KITCHEN or DECOR; future station categories belong in KITCHEN. Unlocks derive from player level and are never stored in `GameState`.
+
+## Cooking
+
+`GameState.cooking.jobs` stores plain `CookingJob` records: job/station ids, burner slot,
+recipe id, start timestamp, duration snapshot, ingredient cost paid, and status. Timers never
+store countdowns; progress is derived from `TimeService.now()` and the job's start/duration, so
+tab hiding, pausing, and game-speed changes do not alter elapsed wall-clock time. Recipe duration
+and ingredient cost are snapshotted when a job starts.
+
+`CookingSystem` applies the pure rules in `cookingRules.ts` in this order: station exists, object
+is a station, station is usable (not blocked), recipe matches station type, recipe is unlocked,
+free burner exists, then coins are sufficient. It spends the ingredient cost before persisting a
+job and reverses the spend and matching statistic if job creation unexpectedly fails. The
+temporary `RecipePickerPanel` reads recipes and state and starts jobs through the system;
+`CookingIndicatorSystem` renders pooled world-space icons and progress derived each frame.
+`GameContext.ui.modalOpen` blocks world, placement, and camera input while the picker is open.
+RG-13 adds completion and READY transitions; RG-14 adds collecting/serving, and RG-15 adds
+burning.

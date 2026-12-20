@@ -9,6 +9,7 @@ import { GridModel } from '../grid/GridModel';
 import { RestaurantSystem } from './RestaurantSystem';
 import { getSellValue } from '../../data/objectHelpers';
 import { getObjectDef } from '../../data/objects';
+import { CookingStatus } from '../../types/cooking';
 
 describe('RestaurantSystem', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -45,7 +46,7 @@ describe('RestaurantSystem', () => {
     const { store, grid, system, factory } = setup();
     vi.stubGlobal('crypto', { randomUUID: () => 'placed-1' });
     system.tryPlace('table_small', { col: 3, row: 3 }, 0);
-    expect(system.remove('placed-1')).toBe(true);
+    expect(system.remove('placed-1')).toEqual({ success: true });
     expect(store.getState().player.coins).toBe(475);
     expect(grid.getAllObjects()).toHaveLength(0);
 
@@ -66,7 +67,7 @@ describe('RestaurantSystem', () => {
     );
     const refund = getSellValue(getObjectDef('chair_cushioned'));
     expect(refund).toBe(22);
-    expect(system.remove('cushioned-chair')).toBe(true);
+    expect(system.remove('cushioned-chair')).toEqual({ success: true });
     expect(store.getState().player.coins).toBe(477);
     system.destroy();
   });
@@ -96,6 +97,35 @@ describe('RestaurantSystem', () => {
     system.destroy();
   });
 
+  it('refuses to remove a cooking station until its jobs are gone', () => {
+    const store = new GameStore();
+    const initial = createInitialState(0);
+    expect(store.replaceState(initial)).toBe(true);
+    const grid = new GridModel(STARTING_LAYOUT);
+    const factory = { create: vi.fn(() => ({ destroyEntity: vi.fn() })) };
+    const system = new RestaurantSystem(store, grid, factory);
+    system.init();
+    store.addCookingJob({
+      id: 'busy-job',
+      stationObjectId: 'starter-stove',
+      slotIndex: 0,
+      recipeId: 'fried_egg',
+      startedAt: 0,
+      durationMs: 30_000,
+      ingredientCostPaid: 5,
+      status: CookingStatus.COOKING,
+    });
+
+    expect(system.remove('starter-stove')).toEqual({
+      success: false,
+      reason: 'STATION_BUSY',
+    });
+    expect(store.getPlacedObject('starter-stove')).toBeDefined();
+    store.removeCookingJob('busy-job');
+    expect(system.remove('starter-stove')).toEqual({ success: true });
+    system.destroy();
+  });
+
   it('recomputes station status and emits changes when work cells are occupied or cleared', () => {
     const { system } = setup();
     let nextId = 0;
@@ -111,7 +141,7 @@ describe('RestaurantSystem', () => {
     expect(system.tryPlace('table_small', { col: 4, row: 3 }, 0).success).toBe(true);
     expect(system.stations.getStation('placed-1')?.status).toBe('BLOCKED');
     expect(changed.some((ids) => ids.includes('placed-1'))).toBe(true);
-    expect(system.remove('placed-2')).toBe(true);
+    expect(system.remove('placed-2')).toEqual({ success: true });
     expect(system.stations.getStation('placed-1')?.status).toBe('READY');
 
     eventBus.off(GameEvents.STATIONS_CHANGED, listener);

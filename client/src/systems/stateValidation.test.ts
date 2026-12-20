@@ -39,6 +39,45 @@ describe('validateGameState', () => {
     }
   });
 
+  it('reports invalid cooking references, slots, recipes, durations and duplicate jobs', () => {
+    const state = mutableInitialState();
+    const job = {
+      id: 'job-one',
+      stationObjectId: 'starter-stove',
+      slotIndex: 2,
+      recipeId: 'not_a_recipe',
+      startedAt: 0,
+      durationMs: 0,
+      ingredientCostPaid: 5,
+      status: 'COOKING',
+    };
+    state.cooking.jobs = [
+      job as unknown as GameState['cooking']['jobs'][number],
+      { ...job, slotIndex: 2 } as unknown as GameState['cooking']['jobs'][number],
+      {
+        ...job,
+        id: 'missing-station',
+        stationObjectId: 'unknown-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        durationMs: 1,
+      } as unknown as GameState['cooking']['jobs'][number],
+    ];
+
+    const result = validateGameState(state);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.errors).toEqual(
+      expect.arrayContaining([
+        'cooking.jobs[0].slotIndex must be within the station slot range',
+        'cooking.jobs[0].recipeId is unknown',
+        'cooking.jobs[0].durationMs must be a positive integer',
+        'cooking.jobs has duplicate station slot "starter-stove:2"',
+        'cooking.jobs[2] references unknown station "unknown-stove"',
+      ]),
+    );
+  });
+
   it('reports invalid amounts, levels, inventory ids, XP and missing slices together', () => {
     const state = mutableInitialState();
     state.player.coins = -1;

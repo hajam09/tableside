@@ -5,6 +5,9 @@ import { xpForLevel } from '../data/progression';
 import { OBJECT_CATALOG, getObjectDef, ObjectCategory } from '../data/objects';
 import type { ObjectDefId } from '../data/objects';
 import type { DeepReadonly, GameState, PlacedObjectRecord, PlayerStats } from '../types/gameState';
+import type { CookingJob } from '../types/cooking';
+import { CookingStatus } from '../types/cooking';
+import { RECIPE_IDS } from '../data/recipes';
 import { eventBus } from './EventBus';
 import { timeService } from './TimeService';
 import { validateGameState } from './stateValidation';
@@ -66,6 +69,19 @@ export class GameStore {
     });
     eventBus.emit(GameEvents.COINS_CHANGED, { coins, delta: -amount });
     return true;
+  }
+
+  /** Reverses a just-completed spend without counting the refund as earned coins. */
+  reverseCoinSpend(amount: number): void {
+    if (!this.isValidAmount(amount) || amount === 0) return;
+    const spent = Math.min(amount, this.state.stats.totalCoinsSpent);
+    const coins = this.state.player.coins + amount;
+    this.update({
+      ...this.state,
+      player: { ...this.state.player, coins },
+      stats: { ...this.state.stats, totalCoinsSpent: this.state.stats.totalCoinsSpent - spent },
+    });
+    eventBus.emit(GameEvents.COINS_CHANGED, { coins, delta: amount });
   }
 
   addGems(amount: number): void {
@@ -186,6 +202,54 @@ export class GameStore {
     return this.state.restaurant.objects.find((object) => object.id === id);
   }
 
+  addCookingJob(job: CookingJob): boolean {
+    if (
+      !job.id ||
+      !RECIPE_IDS.includes(job.recipeId) ||
+      job.status !== CookingStatus.COOKING ||
+      !Number.isInteger(job.slotIndex) ||
+      job.slotIndex < 0 ||
+      this.state.cooking.jobs.some(
+        (existing) =>
+          existing.id === job.id ||
+          (existing.stationObjectId === job.stationObjectId &&
+            existing.slotIndex === job.slotIndex),
+      )
+    ) {
+      return false;
+    }
+    this.update({
+      ...this.state,
+      cooking: { jobs: [...this.state.cooking.jobs, { ...job }] },
+    });
+    eventBus.emit(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId: job.stationObjectId });
+    // dishesCooked increments when a dish finishes in RG-13, not when its job starts.
+    return true;
+  }
+
+  removeCookingJob(id: string): boolean {
+    const job = this.state.cooking.jobs.find((candidate) => candidate.id === id);
+    if (!job) return false;
+    this.update({
+      ...this.state,
+      cooking: { jobs: this.state.cooking.jobs.filter((candidate) => candidate.id !== id) },
+    });
+    eventBus.emit(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId: job.stationObjectId });
+    return true;
+  }
+
+  getCookingJob(id: string): DeepReadonly<CookingJob> | undefined {
+    return this.state.cooking.jobs.find((job) => job.id === id);
+  }
+
+  getCookingJobsForStation(stationObjectId: string): ReadonlyArray<DeepReadonly<CookingJob>> {
+    return this.state.cooking.jobs.filter((job) => job.stationObjectId === stationObjectId);
+  }
+
+  getAllCookingJobs(): ReadonlyArray<DeepReadonly<CookingJob>> {
+    return this.state.cooking.jobs;
+  }
+
   replaceState(state: unknown): boolean {
     const validation = validateGameState(state);
     if (!validation.ok) {
@@ -237,6 +301,9 @@ export class GameStore {
           delta: newCount - oldCount,
         });
       }
+    }
+    for (const stationObjectId of new Set(previous.cooking.jobs.map((job) => job.stationObjectId))) {
+      eventBus.emit(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId });
     }
   }
 
@@ -310,6 +377,7 @@ function cloneState(state: GameState): GameState {
     restaurant: { objects: state.restaurant.objects.map(clonePlacedObject) },
     inventory: { objects: { ...state.inventory.objects } },
     stats: { ...state.stats },
+    cooking: { jobs: state.cooking.jobs.map((job) => ({ ...job })) },
   };
 }
 
@@ -326,6 +394,9 @@ function freezeState(state: GameState): GameState {
   Object.freeze(state.inventory.objects);
   Object.freeze(state.inventory);
   Object.freeze(state.stats);
+  for (const job of state.cooking.jobs) Object.freeze(job);
+  Object.freeze(state.cooking.jobs);
+  Object.freeze(state.cooking);
   return Object.freeze(state);
 }
 

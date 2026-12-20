@@ -2,6 +2,7 @@ import type { Milliseconds } from '../types';
 import type { GridBounds, GridObjectInfo } from '../types/grid';
 import type { GridPosition } from '../types';
 import type { ObjectCategory, ObjectDefId } from '../data/objects';
+import type { RecipeId } from '../data/recipes';
 
 export enum GameEvents {
   GAME_READY = 'GAME_READY',
@@ -14,6 +15,8 @@ export enum GameEvents {
   LEVEL_UP = 'LEVEL_UP',
   INVENTORY_CHANGED = 'INVENTORY_CHANGED',
   PROFILE_CHANGED = 'PROFILE_CHANGED',
+  COOKING_STARTED = 'COOKING_STARTED',
+  COOKING_JOBS_CHANGED = 'COOKING_JOBS_CHANGED',
   GRID_OBJECT_PLACED = 'GRID_OBJECT_PLACED',
   GRID_OBJECT_REMOVED = 'GRID_OBJECT_REMOVED',
   GRID_OBJECT_MOVED = 'GRID_OBJECT_MOVED',
@@ -35,6 +38,15 @@ export interface GameEventPayloads {
   [GameEvents.LEVEL_UP]: { level: number; delta: number };
   [GameEvents.INVENTORY_CHANGED]: { defId: ObjectDefId; count: number; delta: number };
   [GameEvents.PROFILE_CHANGED]: { restaurantName: string };
+  [GameEvents.COOKING_STARTED]: {
+    jobId: string;
+    stationObjectId: string;
+    slotIndex: number;
+    recipeId: RecipeId;
+    startedAt: number;
+    durationMs: Milliseconds;
+  };
+  [GameEvents.COOKING_JOBS_CHANGED]: { stationObjectId: string };
   [GameEvents.GRID_OBJECT_PLACED]: {
     id: string;
     object: Readonly<GridObjectInfo>;

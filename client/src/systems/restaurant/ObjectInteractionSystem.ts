@@ -19,6 +19,7 @@ export class ObjectInteractionSystem extends BaseSystem {
     private readonly isPlacing: () => boolean,
     private readonly emit: (payload: ObjectClickedPayload) => void = (payload) =>
       eventBus.emit(GameEvents.OBJECT_CLICKED, payload),
+    private readonly isModalOpen: () => boolean = () => false,
   ) {
     super();
   }
@@ -30,7 +31,7 @@ export class ObjectInteractionSystem extends BaseSystem {
   destroy(): void {}
 
   handleClick(cell: GridPosition | null): void {
-    if (!cell || this.isPlacing()) return;
+    if (!cell || this.isPlacing() || this.isModalOpen()) return;
     const objectId = this.grid.getOccupant(cell);
     if (!objectId) return;
     const record = this.getRecord(objectId);

@@ -14,12 +14,17 @@ import { placeOnGrid } from '../../utils/isoSprite';
 import { BaseSystem } from '../BaseSystem';
 import type { GameStore } from '../GameStore';
 import { GridSystem } from '../grid/GridSystem';
-import { RestaurantSystem, type RestaurantPlacementResult } from './RestaurantSystem';
+import {
+  RestaurantRemovalFailure,
+  RestaurantSystem,
+  type RestaurantPlacementResult,
+} from './RestaurantSystem';
 import { StationStatus } from './StationModel';
 import { eventBus } from '../EventBus';
 import { GameEvents } from '../../constants/events';
 import type { CameraController } from '../camera/CameraController';
 import { selectCanAfford, selectLevel } from '../selectors';
+import { gameContext } from '../GameContext';
 
 type PlacementMode = { kind: 'IDLE' } | { kind: 'PLACING'; defId: ObjectDefId };
 
@@ -31,6 +36,7 @@ export class PlacementController extends BaseSystem {
   private lastHoverKey: string | null = null;
 
   private readonly handlePointerUp = (pointer: Phaser.Input.Pointer): void => {
+    if (gameContext.ui.modalOpen || gameContext.ui.modalPointerBlocked) return;
     if (this.camera.wasDragGesture()) return;
     if (this.mode.kind === 'PLACING') {
       if (pointer.button === 2) {
@@ -44,12 +50,21 @@ export class PlacementController extends BaseSystem {
     if (pointer.button === 2) {
       const position = this.gridSystem.getHoveredCell();
       const occupant = position && this.gridSystem.model.getOccupant(position);
-      if (occupant) this.restaurant.remove(occupant);
+      if (occupant) {
+        const result = this.restaurant.remove(occupant);
+        if (!result.success && result.reason === RestaurantRemovalFailure.STATION_BUSY) {
+          this.showMessage('Finish cooking first');
+        }
+      }
     }
   };
 
-  private readonly handleRotate = (): void => this.rotate();
-  private readonly handleCancel = (): void => this.cancel();
+  private readonly handleRotate = (): void => {
+    if (!gameContext.ui.modalOpen && !gameContext.ui.modalPointerBlocked) this.rotate();
+  };
+  private readonly handleCancel = (): void => {
+    if (!gameContext.ui.modalOpen && !gameContext.ui.modalPointerBlocked) this.cancel();
+  };
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -69,6 +84,7 @@ export class PlacementController extends BaseSystem {
   }
 
   update(): void {
+    if (gameContext.ui.modalOpen || gameContext.ui.modalPointerBlocked) return;
     const position = this.gridSystem.getHoveredCell();
     if (this.mode.kind !== 'PLACING') {
       this.gridSystem.renderer.hideMarker('placement-work-cell');
@@ -143,6 +159,7 @@ export class PlacementController extends BaseSystem {
   }
 
   startPlacing(defId: ObjectDefId): void {
+    if (gameContext.ui.modalOpen || gameContext.ui.modalPointerBlocked) return;
     this.cancel();
     this.mode = { kind: 'PLACING', defId };
     this.orientation = 0;
@@ -165,7 +182,13 @@ export class PlacementController extends BaseSystem {
   }
 
   rotate(): void {
-    if (this.mode.kind !== 'PLACING') return;
+    if (
+      this.mode.kind !== 'PLACING' ||
+      gameContext.ui.modalOpen ||
+      gameContext.ui.modalPointerBlocked
+    ) {
+      return;
+    }
     const definition = getObjectDef(this.mode.defId);
     if (definition.category === ObjectCategory.CHAIR || definition.station) {
       this.facing = rotateDirectionCW(this.facing);

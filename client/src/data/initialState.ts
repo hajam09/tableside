@@ -6,8 +6,8 @@ export const STARTING_COINS = 500;
 export const STARTING_GEMS = 5;
 export const STARTING_LEVEL = 1;
 export const STARTING_XP = 0;
-// Incremented for profile, inventory, and player-stat state.
-export const SAVE_VERSION = 4;
+// Incremented for the persisted cooking-jobs slice.
+export const SAVE_VERSION = 5;
 
 export const STARTER_OBJECTS: readonly PlacedObjectRecord[] = [
   {
@@ -67,6 +67,7 @@ export function createInitialState(now: number): GameState {
       objectsPlaced: 0,
       objectsSold: 0,
     },
+    cooking: { jobs: [] },
   };
 }
 

@@ -4,6 +4,7 @@ import { eventBus } from './EventBus';
 import { GameStore } from './GameStore';
 import { Direction } from '../utils/direction';
 import { MAX_LEVEL } from '../constants/gameConstants';
+import { CookingStatus } from '../types/cooking';
 
 describe('GameStore', () => {
   let store: GameStore;
@@ -157,14 +158,67 @@ describe('GameStore', () => {
     expect(fresh.inventory.objects).toEqual({});
     expect(Object.values(fresh.stats).every((count) => count === 0)).toBe(true);
     expect(fresh.meta.lastSavedAt).toBeNull();
-    expect(fresh.meta.saveVersion).toBe(4);
+    expect(fresh.meta.saveVersion).toBe(5);
   });
 
   it('keeps the complete state JSON-serializable and valid', async () => {
     const { validateGameState } = await import('./stateValidation');
+    store.addCookingJob({
+      id: 'json-job',
+      stationObjectId: 'starter-stove',
+      slotIndex: 0,
+      recipeId: 'fried_egg',
+      startedAt: 123,
+      durationMs: 30_000,
+      ingredientCostPaid: 5,
+      status: CookingStatus.COOKING,
+    });
     const parsed = JSON.parse(JSON.stringify(store.getState())) as unknown;
     expect(parsed).toEqual(store.getState());
     expect(validateGameState(parsed).ok).toBe(true);
+  });
+
+  it('clears jobs on reset and emits once per affected station', () => {
+    store.addCookingJob({
+      id: 'job-a',
+      stationObjectId: 'stove-a',
+      slotIndex: 0,
+      recipeId: 'fried_egg',
+      startedAt: 1,
+      durationMs: 30_000,
+      ingredientCostPaid: 5,
+      status: CookingStatus.COOKING,
+    });
+    store.addCookingJob({
+      id: 'job-b',
+      stationObjectId: 'stove-a',
+      slotIndex: 1,
+      recipeId: 'buttered_toast',
+      startedAt: 1,
+      durationMs: 60_000,
+      ingredientCostPaid: 8,
+      status: CookingStatus.COOKING,
+    });
+    store.addCookingJob({
+      id: 'job-c',
+      stationObjectId: 'stove-b',
+      slotIndex: 0,
+      recipeId: 'fried_egg',
+      startedAt: 1,
+      durationMs: 30_000,
+      ingredientCostPaid: 5,
+      status: CookingStatus.COOKING,
+    });
+    const changed = vi.fn();
+    eventBus.on(GameEvents.COOKING_JOBS_CHANGED, changed);
+
+    store.reset();
+
+    expect(store.getAllCookingJobs()).toHaveLength(0);
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(changed).toHaveBeenCalledWith({ stationObjectId: 'stove-a' });
+    expect(changed).toHaveBeenCalledWith({ stationObjectId: 'stove-b' });
+    eventBus.off(GameEvents.COOKING_JOBS_CHANGED, changed);
   });
 
   it('adds and removes placed objects and rejects duplicate ids', () => {

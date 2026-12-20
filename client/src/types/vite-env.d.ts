@@ -7,6 +7,8 @@ import type { ObjectDefinition, ObjectDefId } from '../data/objects';
 import type { LevelProgress } from '../data/progression';
 import type { PlayerStats } from './gameState';
 import type { GameStateValidationResult } from '../systems/stateValidation';
+import type { CookingJob, JobProgress, StartCookingResult } from './cooking';
+import type { RecipeId } from '../data/recipes';
 
 declare global {
   interface Window {
@@ -29,6 +31,12 @@ declare global {
         readonly progress: LevelProgress;
         readonly inventory: Readonly<Partial<Record<ObjectDefId, number>>>;
         validate: () => GameStateValidationResult;
+      };
+      cooking: {
+        start: (stationObjectId: string, recipeId: RecipeId) => StartCookingResult;
+        jobs: () => ReadonlyArray<CookingJob>;
+        progress: (jobId: string) => JobProgress | null;
+        clear: () => void;
       };
     };
   }

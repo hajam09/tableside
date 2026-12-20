@@ -14,19 +14,23 @@ type EntityCreator = (
   scene: Phaser.Scene,
   record: PlacedObjectRecord,
   grid: GridModel,
-  stations?: StationModel,
+  stations: StationModel | undefined,
+  getCookingJobCount: (stationObjectId: string) => number,
 ) => PlaceableEntity;
 
 const ENTITY_BY_CATEGORY: Record<ObjectCategory, EntityCreator> = {
   [ObjectCategory.TABLE]: (scene, record, grid) => new TableEntity(scene, record, grid),
   [ObjectCategory.CHAIR]: (scene, record, grid) => new ChairEntity(scene, record, grid),
-  [ObjectCategory.STOVE]: (scene, record, grid, stations) =>
-    new StoveEntity(scene, record, grid, stations),
+  [ObjectCategory.STOVE]: (scene, record, grid, stations, getJobCount) =>
+    new StoveEntity(scene, record, grid, stations, getJobCount),
   [ObjectCategory.DECOR]: (scene, record, grid) => new DecorEntity(scene, record, grid),
 } as const;
 
 export class EntityFactory {
-  constructor(private readonly scene: Phaser.Scene) {}
+  constructor(
+    private readonly scene: Phaser.Scene,
+    private readonly getCookingJobCount: (stationObjectId: string) => number = () => 0,
+  ) {}
 
   create(
     record: PlacedObjectRecord,
@@ -34,7 +38,13 @@ export class EntityFactory {
     stations?: StationModel,
   ): PlaceableEntity {
     const definition = getObjectDef(record.defId);
-    return ENTITY_BY_CATEGORY[definition.category](this.scene, record, grid, stations);
+    return ENTITY_BY_CATEGORY[definition.category](
+      this.scene,
+      record,
+      grid,
+      stations,
+      this.getCookingJobCount,
+    );
   }
 }
 

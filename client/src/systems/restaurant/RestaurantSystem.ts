@@ -24,6 +24,15 @@ export type RestaurantPlacementResult =
       reason: 'INSUFFICIENT_FUNDS' | 'LEVEL_TOO_LOW' | 'NOT_IN_INVENTORY';
     };
 
+export enum RestaurantRemovalFailure {
+  UNKNOWN_OBJECT = 'UNKNOWN_OBJECT',
+  STATION_BUSY = 'STATION_BUSY',
+}
+
+export type RestaurantRemovalResult =
+  | { success: true }
+  | { success: false; reason: RestaurantRemovalFailure };
+
 /** Keeps the serialisable restaurant state, derived grid occupancy, and entities aligned. */
 export class RestaurantSystem extends BaseSystem {
   readonly seating = new SeatingModel();
@@ -129,9 +138,13 @@ export class RestaurantSystem extends BaseSystem {
     }
   }
 
-  remove(id: string): boolean {
+  remove(id: string): RestaurantRemovalResult {
     const record = this.store.getPlacedObject(id);
-    if (!record) return false;
+    if (!record) return { success: false, reason: RestaurantRemovalFailure.UNKNOWN_OBJECT };
+    if (getObjectDef(record.defId).station && this.store.getCookingJobsForStation(id).length > 0) {
+      // Moving or selling busy stations is revisited in RG-29.
+      return { success: false, reason: RestaurantRemovalFailure.STATION_BUSY };
+    }
     const definition = getObjectDef(record.defId);
     const entity = this.entities.get(id);
     entity?.destroyEntity();
@@ -142,7 +155,7 @@ export class RestaurantSystem extends BaseSystem {
     }
     // Returning placed items to inventory belongs to RG-29's move/sell flow.
     this.store.addCoins(getSellValue(definition));
-    return true;
+    return { success: true };
   }
 
   rebuildFromState(): void {

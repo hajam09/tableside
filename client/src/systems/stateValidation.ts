@@ -5,6 +5,8 @@ import { xpForLevel } from '../data/progression';
 import { CellState } from '../types/grid';
 import type { GameState, PlacedObjectRecord } from '../types/gameState';
 import { Direction } from '../utils/direction';
+import { RECIPE_IDS } from '../data/recipes';
+import { CookingStatus, type CookingJob } from '../types/cooking';
 
 export type GameStateValidationResult =
   | { ok: true; state: GameState }
@@ -24,6 +26,7 @@ export function validateGameState(value: unknown): GameStateValidationResult {
   const inventory = requiredRecord(value.inventory, 'inventory', errors);
   const stats = requiredRecord(value.stats, 'stats', errors);
   const restaurant = requiredRecord(value.restaurant, 'restaurant', errors);
+  const cooking = requiredRecord(value.cooking, 'cooking', errors);
 
   if (profile) {
     const name = profile.restaurantName;
@@ -97,9 +100,88 @@ export function validateGameState(value: unknown): GameStateValidationResult {
     }
   }
 
+  if (cooking) {
+    if (!Array.isArray(cooking.jobs)) {
+      errors.push('cooking.jobs must be an array');
+    } else {
+      validateCookingJobs(cooking.jobs, restaurant, errors);
+    }
+  }
+
   return errors.length > 0
     ? { ok: false, errors }
     : { ok: true, state: value as unknown as GameState };
+}
+
+function validateCookingJobs(
+  jobs: unknown[],
+  restaurant: Record<string, unknown> | null,
+  errors: string[],
+): void {
+  const ids = new Set<string>();
+  const slots = new Set<string>();
+  const records = Array.isArray(restaurant?.objects) ? restaurant.objects : [];
+  const placedById = new Map<string, Record<string, unknown>>();
+  for (const value of records) {
+    if (isRecord(value) && typeof value.id === 'string') placedById.set(value.id, value);
+  }
+
+  jobs.forEach((value, index) => {
+    const path = `cooking.jobs[${index}]`;
+    if (!isRecord(value)) {
+      errors.push(`${path} must be an object`);
+      return;
+    }
+    const job = value as Partial<CookingJob> & Record<string, unknown>;
+    if (typeof job.id !== 'string' || job.id.length === 0) {
+      errors.push(`${path}.id must be a non-empty string`);
+    } else if (ids.has(job.id)) {
+      errors.push(`cooking.jobs has duplicate id "${job.id}"`);
+    } else {
+      ids.add(job.id);
+    }
+
+    const stationRecord =
+      typeof job.stationObjectId === 'string' ? placedById.get(job.stationObjectId) : undefined;
+    if (!stationRecord) {
+      errors.push(`${path} references unknown station "${String(job.stationObjectId)}"`);
+    } else if (typeof stationRecord.defId === 'string' && KNOWN_OBJECT_IDS.has(stationRecord.defId)) {
+      const stationDefinition = getObjectDef(stationRecord.defId as PlacedObjectRecord['defId']).station;
+      if (!stationDefinition) {
+        errors.push(`${path} references object "${job.stationObjectId}" that is not a station`);
+      } else if (
+        !Number.isInteger(job.slotIndex) ||
+        typeof job.slotIndex !== 'number' ||
+        job.slotIndex < 0 ||
+        job.slotIndex >= stationDefinition.slots
+      ) {
+        errors.push(`${path}.slotIndex must be within the station slot range`);
+      }
+    }
+
+    if (Number.isInteger(job.slotIndex) && typeof job.stationObjectId === 'string') {
+      const slotKey = `${job.stationObjectId}:${job.slotIndex}`;
+      if (slots.has(slotKey)) errors.push(`cooking.jobs has duplicate station slot "${slotKey}"`);
+      else slots.add(slotKey);
+    }
+    if (typeof job.recipeId !== 'string' || !RECIPE_IDS.includes(job.recipeId as (typeof RECIPE_IDS)[number])) {
+      errors.push(`${path}.recipeId is unknown`);
+    }
+    if (
+      typeof job.startedAt !== 'number' ||
+      !Number.isFinite(job.startedAt) ||
+      job.startedAt < 0
+    ) {
+      errors.push(`${path}.startedAt must be a finite non-negative number`);
+    }
+    if (!isNonNegativeInteger(job.durationMs) || job.durationMs === 0) {
+      errors.push(`${path}.durationMs must be a positive integer`);
+    }
+    if (!isNonNegativeInteger(job.ingredientCostPaid)) {
+      errors.push(`${path}.ingredientCostPaid must be a non-negative integer`);
+    }
+    if (job.status !== CookingStatus.COOKING) errors.push(`${path}.status is unknown`);
+  });
 }
 
 function validatePlacedObjects(records: unknown[], errors: string[]): void {

@@ -20,7 +20,6 @@ import { gridToWorld, isInBounds, worldToGrid } from '@utils/math';
 import { RestaurantSystem } from '@systems/restaurant/RestaurantSystem';
 import { PlacementController } from '@systems/restaurant/PlacementController';
 import { EntityFactory } from '@entities/EntityFactory';
-import { ObjectCategory } from '@data/objects';
 import { ObjectInteractionSystem } from '@systems/restaurant/ObjectInteractionSystem';
 import { CameraController } from '@systems/camera/CameraController';
 import { printRecipeTable } from '../dev/recipeDebug';
@@ -34,6 +33,9 @@ import { getObjectDef, OBJECT_IDS } from '@data/objects';
 import { printObjectTable } from '../dev/objectDebug';
 import { validateGameState } from '../systems/stateValidation';
 import { selectLevelProgress } from '../systems/selectors';
+import { CookingSystem } from '../systems/cooking/CookingSystem';
+import { CookingIndicatorSystem } from '../systems/cooking/CookingIndicatorSystem';
+import { formatDuration } from '../utils/format';
 
 export class GameScene extends BaseScene {
   private gridSystem?: GridSystem;
@@ -42,14 +44,24 @@ export class GameScene extends BaseScene {
   private objectInteraction?: ObjectInteractionSystem;
   private cameraController?: CameraController;
   private systemManager?: SystemManager;
+  private cookingSystem?: CookingSystem;
+  private cookingIndicators?: CookingIndicatorSystem;
   private hiddenAt: number | null = null;
   private catalogObjectIndex = 0;
   private restaurantNameIndex = 0;
 
-  private readonly addCoinsKey = (): void => gameContext.store.addCoins(100);
-  private readonly addXpKey = (): void => gameContext.store.addXp(50);
-  private readonly advanceTimeKey = (): void => timeService.advance(60_000);
+  private readonly addCoinsKey = (): void => {
+    if (!gameContext.ui.modalOpen) gameContext.store.addCoins(100);
+  };
+  private readonly addXpKey = (): void => {
+    if (!gameContext.ui.modalOpen) gameContext.store.addXp(50);
+  };
+  // T advances wall-clock cooking progress; the dev game-speed multiplier does not affect it.
+  private readonly advanceTimeKey = (): void => {
+    if (!gameContext.ui.modalOpen) timeService.advance(60_000);
+  };
   private readonly togglePauseKey = (): void => {
+    if (gameContext.ui.modalOpen) return;
     if (this.systemManager?.isPaused()) {
       this.systemManager.resume();
     } else {
@@ -57,14 +69,26 @@ export class GameScene extends BaseScene {
     }
   };
   private readonly handlePlacementHotkeys = (event: KeyboardEvent): void => {
-    if (!this.placementController) return;
+    if (
+      !this.placementController ||
+      gameContext.ui.modalOpen ||
+      gameContext.ui.modalPointerBlocked
+    ) {
+      return;
+    }
     if (event.code === 'Digit1') this.placementController.startPlacing('table_small');
     if (event.code === 'Digit2') this.placementController.startPlacing('table_large');
     if (event.code === 'Digit3') this.placementController.startPlacing('chair_basic');
     if (event.code === 'Digit4') this.placementController.startPlacing('stove_basic');
   };
   private readonly handleCatalogHotkeys = (event: KeyboardEvent): void => {
-    if (!import.meta.env.DEV) return;
+    if (
+      !import.meta.env.DEV ||
+      gameContext.ui.modalOpen ||
+      gameContext.ui.modalPointerBlocked
+    ) {
+      return;
+    }
     if (event.code === 'BracketLeft') {
       this.catalogObjectIndex =
         (this.catalogObjectIndex - 1 + OBJECT_IDS.length) % OBJECT_IDS.length;
@@ -88,7 +112,13 @@ export class GameScene extends BaseScene {
     if (import.meta.env.DEV) printObjectTable();
   };
   private readonly inventoryKey = (event: KeyboardEvent): void => {
-    if (!import.meta.env.DEV) return;
+    if (
+      !import.meta.env.DEV ||
+      gameContext.ui.modalOpen ||
+      gameContext.ui.modalPointerBlocked
+    ) {
+      return;
+    }
     const defId =
       this.placementController?.getCurrentTool() ?? OBJECT_IDS[this.catalogObjectIndex];
     if (event.shiftKey) {
@@ -100,13 +130,36 @@ export class GameScene extends BaseScene {
     }
   };
   private readonly renameRestaurantKey = (): void => {
-    if (!import.meta.env.DEV) return;
+    if (
+      !import.meta.env.DEV ||
+      gameContext.ui.modalOpen ||
+      gameContext.ui.modalPointerBlocked
+    ) {
+      return;
+    }
     const names = ['My Restaurant', 'The Cozy Spoon', 'Maple & Stone'];
     const name = names[this.restaurantNameIndex % names.length];
     this.restaurantNameIndex += 1;
     if (gameContext.store.setRestaurantName(name)) {
       console.info(`[Profile] Restaurant renamed to "${name}".`);
     }
+  };
+  private readonly cookingJobsKey = (event: KeyboardEvent): void => {
+    if (!import.meta.env.DEV || gameContext.ui.modalOpen || !this.cookingSystem) return;
+    if (event.shiftKey) {
+      this.cookingSystem.clearJobs();
+      return;
+    }
+    console.table(
+      gameContext.store.getAllCookingJobs().map((job) => ({
+        station: job.stationObjectId,
+        slot: job.slotIndex,
+        recipe: getRecipe(job.recipeId).name,
+        started: new Date(job.startedAt).toLocaleTimeString(),
+        duration: formatDuration(job.durationMs),
+        remaining: formatDuration(this.cookingSystem?.getProgress(job.id)?.remainingMs ?? 0),
+      })),
+    );
   };
   private readonly logLevelUpRecipes = (payload: { level: number; delta: number }): void => {
     if (!import.meta.env.DEV) return;
@@ -120,31 +173,23 @@ export class GameScene extends BaseScene {
     }
   };
   private readonly handleObjectPointerUp = (pointer: Phaser.Input.Pointer): void => {
-    if (pointer.button === 0 && !this.cameraController?.wasDragGesture()) {
+    if (
+      pointer.button === 0 &&
+      !gameContext.ui.modalOpen &&
+      !gameContext.ui.modalPointerBlocked &&
+      !this.cameraController?.wasDragGesture()
+    ) {
       this.objectInteraction?.handleClick(this.gridSystem?.getHoveredCell() ?? null);
     }
   };
-  private readonly handleObjectClicked = (payload: {
-    objectId: string;
-    category: ObjectCategory;
-    cell: GridPosition;
-  }): void => {
-    if (payload.category !== ObjectCategory.STOVE || !this.restaurantSystem) return;
-    const station = this.restaurantSystem.stations.getStation(payload.objectId);
-    if (!station) return;
-    console.info('[Station clicked]', station);
-    eventBus.emit(GameEvents.TOAST_REQUESTED, {
-      text: `Stove: ${station.slots} slots, ${station.status}`,
-      durationMs: 1_500,
-    });
-  };
   private readonly toggleGridLinesKey = (): void => {
-    if (this.gridSystem) {
+    if (this.gridSystem && !gameContext.ui.modalOpen) {
       this.gridLinesVisible = !this.gridLinesVisible;
       this.gridSystem.renderer.setGridLinesVisible(this.gridLinesVisible);
     }
   };
   private readonly unlockAllKey = (): void => {
+    if (gameContext.ui.modalOpen) return;
     this.gridSystem?.model.unlockArea({
       minCol: 0,
       maxCol: GRID_COLS - 1,
@@ -163,6 +208,7 @@ export class GameScene extends BaseScene {
       this.input.keyboard?.off('keydown-O', this.printObjectsKey);
       this.input.keyboard?.off('keydown-I', this.inventoryKey);
       this.input.keyboard?.off('keydown-N', this.renameRestaurantKey);
+      this.input.keyboard?.off('keydown-J', this.cookingJobsKey);
       this.input.keyboard?.off('keydown', this.handleCatalogHotkeys);
       eventBus.off(GameEvents.LEVEL_UP, this.logLevelUpRecipes);
     }
@@ -172,15 +218,19 @@ export class GameScene extends BaseScene {
     this.input.keyboard?.off('keydown-S', this.logSeatsKey);
     this.input.keyboard?.off('keydown-K', this.logStationsKey);
     this.input.off('pointerup', this.handleObjectPointerUp);
-    eventBus.off(GameEvents.OBJECT_CLICKED, this.handleObjectClicked);
     this.systemManager?.destroyAll();
     gameContext.cameraController = null;
     gameContext.gridSystem = null;
     gameContext.restaurantSystem = null;
     gameContext.placementController = null;
+    gameContext.cookingSystem = null;
+    gameContext.ui.setModalOpen(false);
+    gameContext.ui.modalPointerBlocked = false;
     this.gridSystem = undefined;
     this.restaurantSystem = undefined;
     this.placementController = undefined;
+    this.cookingSystem = undefined;
+    this.cookingIndicators = undefined;
     this.objectInteraction = undefined;
     this.cameraController = undefined;
     if (gameContext.systemManager === this.systemManager) {
@@ -231,7 +281,17 @@ export class GameScene extends BaseScene {
     this.restaurantSystem = new RestaurantSystem(
       gameContext.store,
       this.gridSystem.model,
-      new EntityFactory(this),
+      new EntityFactory(this, (stationObjectId) =>
+        gameContext.store.getCookingJobsForStation(stationObjectId).length,
+      ),
+    );
+    this.cookingSystem = new CookingSystem(gameContext.store, this.restaurantSystem.stations);
+    this.cookingIndicators = new CookingIndicatorSystem(
+      this,
+      gameContext.store,
+      this.gridSystem.model,
+      this.restaurantSystem.stations,
+      this.cookingSystem,
     );
     this.cameraController = new CameraController(
       this,
@@ -253,11 +313,16 @@ export class GameScene extends BaseScene {
       this.gridSystem.model,
       (id) => gameContext.store.getPlacedObject(id),
       () => (this.placementController?.getCurrentTool() ?? null) !== null,
+      undefined,
+      () => gameContext.ui.modalOpen || gameContext.ui.modalPointerBlocked,
     );
+    gameContext.cookingSystem = this.cookingSystem;
     this.systemManager.register(this.cameraController, -10);
     this.systemManager.register(this.gridSystem);
     this.systemManager.register(this.restaurantSystem, 10);
-    this.systemManager.register(this.placementController, 20);
+    this.systemManager.register(this.cookingSystem, 15);
+    this.systemManager.register(this.cookingIndicators, 20);
+    this.systemManager.register(this.placementController, 25);
     this.systemManager.register(this.objectInteraction, 30);
     if (import.meta.env.DEV) {
       this.systemManager.register(new HeartbeatSystem());
@@ -284,6 +349,15 @@ export class GameScene extends BaseScene {
             return result;
           },
         },
+        cooking: {
+          start: (stationObjectId, recipeId) => {
+            if (!this.cookingSystem) throw new Error('CookingSystem is not initialized.');
+            return this.cookingSystem.startCooking(stationObjectId, recipeId);
+          },
+          jobs: () => gameContext.store.getAllCookingJobs(),
+          progress: (jobId) => this.cookingSystem?.getProgress(jobId) ?? null,
+          clear: () => this.cookingSystem?.clearJobs(),
+        },
       };
       this.input.keyboard?.on('keydown-C', this.addCoinsKey);
       this.input.keyboard?.on('keydown-X', this.addXpKey);
@@ -292,6 +366,7 @@ export class GameScene extends BaseScene {
       this.input.keyboard?.on('keydown-O', this.printObjectsKey);
       this.input.keyboard?.on('keydown-I', this.inventoryKey);
       this.input.keyboard?.on('keydown-N', this.renameRestaurantKey);
+      this.input.keyboard?.on('keydown-J', this.cookingJobsKey);
       this.input.keyboard?.on('keydown', this.handleCatalogHotkeys);
     }
     this.systemManager.initAll();
@@ -309,8 +384,6 @@ export class GameScene extends BaseScene {
       this.input.keyboard?.on('keydown-K', this.logStationsKey);
       this.input.keyboard?.on('keydown-M', this.printRecipesKey);
       eventBus.on(GameEvents.LEVEL_UP, this.logLevelUpRecipes);
-      // TEMP: replaced by cooking UI in RG-12
-      eventBus.on(GameEvents.OBJECT_CLICKED, this.handleObjectClicked);
     }
     this.input.on('pointerup', this.handleObjectPointerUp);
     this.input.keyboard?.on('keydown-G', this.toggleGridLinesKey);

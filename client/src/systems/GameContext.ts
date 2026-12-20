@@ -6,6 +6,7 @@ import type { GridSystem } from './grid/GridSystem';
 import type { RestaurantSystem } from './restaurant/RestaurantSystem';
 import type { PlacementController } from './restaurant/PlacementController';
 import type { ToastLayer } from '../ui/ToastLayer';
+import type { CookingSystem } from './cooking/CookingSystem';
 
 /** Shared scene context; unlike window globals, this remains a typed module boundary. */
 export const gameContext = {
@@ -17,4 +18,12 @@ export const gameContext = {
   restaurantSystem: null as RestaurantSystem | null,
   placementController: null as PlacementController | null,
   toastLayer: null as ToastLayer | null,
+  cookingSystem: null as CookingSystem | null,
+  ui: {
+    modalOpen: false,
+    modalPointerBlocked: false,
+    setModalOpen(modalOpen: boolean): void {
+      this.modalOpen = modalOpen;
+    },
+  },
 };
