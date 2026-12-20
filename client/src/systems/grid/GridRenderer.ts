@@ -15,6 +15,7 @@ interface Preview {
   origin: GridPosition;
   footprint: Footprint;
   orientation: Orientation;
+  affordable: boolean;
 }
 
 /** Phaser view of grid cells; all placement and occupancy rules remain in GridModel. */
@@ -56,8 +57,13 @@ export class GridRenderer {
   }
 
   /** Reuses the hover tiles to preview a candidate footprint at the current pointer cell. */
-  showPreview(origin: GridPosition, footprint: Footprint, orientation: Orientation): void {
-    this.preview = { origin: { ...origin }, footprint: { ...footprint }, orientation };
+  showPreview(
+    origin: GridPosition,
+    footprint: Footprint,
+    orientation: Orientation,
+    affordable = true,
+  ): void {
+    this.preview = { origin: { ...origin }, footprint: { ...footprint }, orientation, affordable };
     this.renderHover();
   }
 
@@ -151,7 +157,7 @@ export class GridRenderer {
       this.preview.footprint,
       this.preview.orientation,
     );
-    const tint = result.success ? 0x43d17a : 0xf04444;
+    const tint = result.success && this.preview.affordable ? 0x43d17a : 0xf04444;
     inBoundsPositions.forEach((pos, index) => this.setPreviewTile(index, pos, tint));
     for (let index = inBoundsPositions.length; index < this.previewTiles.length; index += 1) {
       this.previewTiles[index].setVisible(false);

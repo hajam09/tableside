@@ -1,0 +1,175 @@
+import { GameEvents } from '../../constants/events';
+import { getObjectDef, ObjectCategory } from '../../data/objects';
+import type { ObjectDefId } from '../../data/objects';
+import type { PlacedObjectRecord } from '../../types/gameState';
+import type { GridPosition } from '../../types';
+import type { Orientation, PlacementResult } from '../../types/grid';
+import { Direction } from '../../utils/direction';
+import { eventBus } from '../EventBus';
+import { BaseSystem } from '../BaseSystem';
+import type { GameStore } from '../GameStore';
+import type { GridModel } from '../grid/GridModel';
+import type { PlaceableEntityFactory, PlaceableEntityHandle } from '../../entities/EntityFactory';
+import { SeatingModel } from './SeatingModel';
+
+export const SELL_REFUND_RATIO = 0.5;
+
+export type RestaurantPlacementResult =
+  | PlacementResult
+  | { success: false; reason: 'INSUFFICIENT_FUNDS' | 'LEVEL_TOO_LOW' };
+
+/** Keeps the serialisable restaurant state, derived grid occupancy, and entities aligned. */
+export class RestaurantSystem extends BaseSystem {
+  readonly seating = new SeatingModel();
+  private readonly entities = new Map<string, PlaceableEntityHandle>();
+  private readonly seatCounts = new Map<string, number>();
+  private subscribed = false;
+
+  private readonly handleGridChange = (): void => this.rebuildSeating();
+
+  constructor(
+    private readonly store: GameStore,
+    private readonly grid: GridModel,
+    private readonly entityFactory: PlaceableEntityFactory,
+  ) {
+    super();
+  }
+
+  init(): void {
+    if (!this.subscribed) {
+      eventBus.on(GameEvents.GRID_OBJECT_PLACED, this.handleGridChange);
+      eventBus.on(GameEvents.GRID_OBJECT_REMOVED, this.handleGridChange);
+      eventBus.on(GameEvents.GRID_OBJECT_MOVED, this.handleGridChange);
+      this.subscribed = true;
+    }
+    this.rebuildFromState();
+  }
+
+  update(): void {}
+
+  tryPlace(
+    defId: ObjectDefId,
+    origin: GridPosition,
+    orientation: Orientation,
+    facing?: Direction,
+  ): RestaurantPlacementResult {
+    const definition = getObjectDef(defId);
+    if (this.store.getState().player.level < definition.unlockLevel) {
+      return { success: false, reason: 'LEVEL_TOO_LOW' };
+    }
+    const placement = this.grid.canPlace(origin, definition.footprint, orientation);
+    if (!placement.success) return placement;
+
+    const id = crypto.randomUUID();
+    const record: PlacedObjectRecord = {
+      id,
+      defId,
+      origin: { ...origin },
+      orientation,
+      facing:
+        definition.category === ObjectCategory.CHAIR ? (facing ?? Direction.SE) : null,
+    };
+    if (!this.store.spendCoins(definition.cost)) {
+      return { success: false, reason: 'INSUFFICIENT_FUNDS' };
+    }
+
+    let saved = false;
+    let placed = false;
+    let entity: PlaceableEntityHandle | undefined;
+    try {
+      saved = this.store.addPlacedObject(record);
+      if (!saved) throw new Error(`Could not save placed object "${id}".`);
+      const result = this.grid.place({
+        id,
+        origin: record.origin,
+        footprint: definition.footprint,
+        orientation,
+        blocksMovement: definition.blocksMovement,
+      });
+      if (!result.success) {
+        this.store.removePlacedObject(id);
+        this.store.addCoins(definition.cost);
+        return result;
+      }
+      placed = true;
+      entity = this.entityFactory.create(record, this.grid);
+      this.entities.set(id, entity);
+      return { success: true };
+    } catch (error) {
+      entity?.destroyEntity();
+      if (placed) this.grid.remove(id);
+      if (saved) this.store.removePlacedObject(id);
+      this.store.addCoins(definition.cost);
+      throw error;
+    }
+  }
+
+  remove(id: string): boolean {
+    const record = this.store.getPlacedObject(id);
+    if (!record) return false;
+    const definition = getObjectDef(record.defId);
+    const entity = this.entities.get(id);
+    entity?.destroyEntity();
+    this.entities.delete(id);
+    this.grid.remove(id);
+    if (!this.store.removePlacedObject(id)) {
+      throw new Error(`Placed object "${id}" disappeared during removal.`);
+    }
+    this.store.addCoins(Math.floor(definition.cost * SELL_REFUND_RATIO));
+    return true;
+  }
+
+  rebuildFromState(): void {
+    for (const entity of this.entities.values()) entity.destroyEntity();
+    this.entities.clear();
+    this.grid.clear();
+
+    for (const record of this.store.getState().restaurant.objects) {
+      const definition = getObjectDef(record.defId);
+      const result = this.grid.place({
+        id: record.id,
+        origin: { ...record.origin },
+        footprint: definition.footprint,
+        orientation: record.orientation,
+        blocksMovement: definition.blocksMovement,
+      });
+      if (!result.success) {
+        throw new Error(`Unable to rebuild placed object "${record.id}": ${result.reason}.`);
+      }
+      this.entities.set(record.id, this.entityFactory.create(record, this.grid));
+    }
+    this.rebuildSeating();
+  }
+
+  destroy(): void {
+    if (this.subscribed) {
+      eventBus.off(GameEvents.GRID_OBJECT_PLACED, this.handleGridChange);
+      eventBus.off(GameEvents.GRID_OBJECT_REMOVED, this.handleGridChange);
+      eventBus.off(GameEvents.GRID_OBJECT_MOVED, this.handleGridChange);
+      this.subscribed = false;
+    }
+    for (const entity of this.entities.values()) entity.destroyEntity();
+    this.entities.clear();
+  }
+
+  private rebuildSeating(): void {
+    this.seating.rebuild(this.grid, this.store.getState().restaurant.objects);
+    const nextCounts = new Map<string, number>();
+    for (const record of this.store.getState().restaurant.objects) {
+      const definition = getObjectDef(record.defId);
+      if (definition.category !== ObjectCategory.TABLE) continue;
+      const count = this.seating.getSeatsForTable(record.id).length;
+      nextCounts.set(record.id, count);
+      if ((this.seatCounts.get(record.id) ?? 0) !== count) {
+        eventBus.emit(GameEvents.TABLE_SEATS_CHANGED, { tableId: record.id, seatCount: count });
+      }
+    }
+    for (const [tableId, count] of this.seatCounts) {
+      if (!nextCounts.has(tableId) && count > 0) {
+        eventBus.emit(GameEvents.TABLE_SEATS_CHANGED, { tableId, seatCount: 0 });
+      }
+    }
+    this.seatCounts.clear();
+    for (const [tableId, count] of nextCounts) this.seatCounts.set(tableId, count);
+  }
+}

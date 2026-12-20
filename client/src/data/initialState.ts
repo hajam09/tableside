@@ -1,10 +1,37 @@
 import type { GameState } from '../types/gameState';
+import { Direction } from '../utils/direction';
+import type { PlacedObjectRecord } from '../types/gameState';
 
 export const STARTING_COINS = 500;
 export const STARTING_GEMS = 5;
 export const STARTING_LEVEL = 1;
 export const STARTING_XP = 0;
-export const SAVE_VERSION = 1;
+// Incremented for the new serialisable restaurant object slice.
+export const SAVE_VERSION = 2;
+
+export const STARTER_OBJECTS: readonly PlacedObjectRecord[] = [
+  {
+    id: 'starter-table',
+    defId: 'table_small',
+    origin: { col: 5, row: 5 },
+    orientation: 0,
+    facing: null,
+  },
+  {
+    id: 'starter-chair-se',
+    defId: 'chair_basic',
+    origin: { col: 4, row: 5 },
+    orientation: 0,
+    facing: Direction.SE,
+  },
+  {
+    id: 'starter-chair-sw',
+    defId: 'chair_basic',
+    origin: { col: 5, row: 4 },
+    orientation: 0,
+    facing: Direction.SW,
+  },
+];
 
 export function createInitialState(now: number): GameState {
   return {
@@ -19,5 +46,10 @@ export function createInitialState(now: number): GameState {
       lastSavedAt: null,
       saveVersion: SAVE_VERSION,
     },
+    restaurant: { objects: STARTER_OBJECTS.map(clonePlacedObject) },
   };
+}
+
+function clonePlacedObject(record: PlacedObjectRecord): PlacedObjectRecord {
+  return { ...record, origin: { ...record.origin } };
 }

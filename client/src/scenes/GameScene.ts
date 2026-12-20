@@ -10,26 +10,20 @@ import {
   TILE_HEIGHT,
   TILE_WIDTH,
 } from '../constants/gameConstants';
-import { ImageKeys } from '@data/assetManifest';
 import { BaseScene } from '@scenes/BaseScene';
 import { gameContext } from '@systems/GameContext';
 import { GameStore } from '@systems/GameStore';
 import { HeartbeatSystem } from '@systems/HeartbeatSystem';
 import { GridSystem } from '@systems/grid/GridSystem';
-import { CellState } from '../types/grid';
-import type { Footprint, Orientation } from '../types/grid';
 import type { GridPosition } from '../types';
 import { SystemManager } from '@systems/SystemManager';
 import { timeService } from '@systems/TimeService';
 import { eventBus } from '@systems/EventBus';
-import { getIsoDepth, gridToWorld, isInBounds, worldToGrid } from '@utils/math';
-import { placeOnGrid } from '@utils/isoSprite';
-
-const DEMO_FOOTPRINTS: readonly Footprint[] = [
-  { cols: 1, rows: 1 },
-  { cols: 2, rows: 1 },
-  { cols: 2, rows: 2 },
-];
+import { gridToWorld, isInBounds, worldToGrid } from '@utils/math';
+import { RestaurantSystem } from '@systems/restaurant/RestaurantSystem';
+import { PlacementController } from '@systems/restaurant/PlacementController';
+import { EntityFactory } from '@entities/EntityFactory';
+import { getObjectDef, ObjectCategory } from '@data/objects';
 const DEBUG_TEXT_STYLE: Phaser.Types.GameObjects.Text.TextStyle = {
   fontFamily: 'Arial, sans-serif',
   fontSize: '16px',
@@ -39,13 +33,11 @@ const DEBUG_TEXT_STYLE: Phaser.Types.GameObjects.Text.TextStyle = {
 
 export class GameScene extends BaseScene {
   private gridSystem?: GridSystem;
-  private hoverText?: Phaser.GameObjects.Text;
+  private toolText?: Phaser.GameObjects.Text;
+  private restaurantSystem?: RestaurantSystem;
+  private placementController?: PlacementController;
   private debugText?: Phaser.GameObjects.Text;
   private systemManager?: SystemManager;
-  private readonly placedSprites = new Map<string, Phaser.GameObjects.Image>();
-  private previewFootprintIndex = 0;
-  private previewOrientation: Orientation = 0;
-  private nextObjectId = 1;
   private hiddenAt: number | null = null;
   private debugUnsubscribe?: () => void;
   private currentFps = 0;
@@ -60,11 +52,14 @@ export class GameScene extends BaseScene {
       this.systemManager?.pause();
     }
   };
-  private readonly rotatePreviewKey = (): void => {
-    this.previewOrientation = this.previewOrientation === 0 ? 1 : 0;
+  private readonly handlePlacementHotkeys = (event: KeyboardEvent): void => {
+    if (!this.placementController) return;
+    if (event.code === 'Digit1') this.placementController.startPlacing('table_small');
+    if (event.code === 'Digit2') this.placementController.startPlacing('table_large');
+    if (event.code === 'Digit3') this.placementController.startPlacing('chair_basic');
   };
-  private readonly cycleFootprintKey = (): void => {
-    this.previewFootprintIndex = (this.previewFootprintIndex + 1) % DEMO_FOOTPRINTS.length;
+  private readonly logSeatsKey = (): void => {
+    if (import.meta.env.DEV) console.log(this.restaurantSystem?.seating.getAllSeats() ?? []);
   };
   private readonly toggleGridLinesKey = (): void => {
     if (this.gridSystem) {
@@ -80,37 +75,6 @@ export class GameScene extends BaseScene {
       maxRow: GRID_ROWS - 1,
     });
   };
-  private readonly handlePointerDown = (pointer: Phaser.Input.Pointer): void => {
-    const position = this.gridSystem?.getHoveredCell();
-    if (!position || !this.gridSystem) {
-      return;
-    }
-    if (pointer.button === 2) {
-      const occupantId = this.gridSystem.model.getOccupant(position);
-      if (occupantId && this.gridSystem.model.remove(occupantId)) {
-        this.placedSprites.get(occupantId)?.destroy();
-        this.placedSprites.delete(occupantId);
-      }
-      return;
-    }
-    if (pointer.button !== 0) {
-      return;
-    }
-
-    const footprint = DEMO_FOOTPRINTS[this.previewFootprintIndex];
-    const id = `table-${this.nextObjectId}`;
-    const result = this.gridSystem.model.place({
-      id,
-      origin: position,
-      footprint,
-      orientation: this.previewOrientation,
-      blocksMovement: true,
-    });
-    if (result.success) {
-      this.nextObjectId += 1;
-      this.renderPlacedObject(id, position, footprint, this.previewOrientation);
-    }
-  };
   private readonly cleanup = (): void => {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     if (import.meta.env.DEV) {
@@ -119,19 +83,16 @@ export class GameScene extends BaseScene {
       this.input.keyboard?.off('keydown-T', this.advanceTimeKey);
       this.input.keyboard?.off('keydown-P', this.togglePauseKey);
     }
-    this.input.keyboard?.off('keydown-R', this.rotatePreviewKey);
-    this.input.keyboard?.off('keydown-F', this.cycleFootprintKey);
     this.input.keyboard?.off('keydown-G', this.toggleGridLinesKey);
     this.input.keyboard?.off('keydown-U', this.unlockAllKey);
-    this.input.off('pointerdown', this.handlePointerDown);
+    this.input.keyboard?.off('keydown', this.handlePlacementHotkeys);
+    this.input.keyboard?.off('keydown-S', this.logSeatsKey);
     this.debugUnsubscribe?.();
     this.debugUnsubscribe = undefined;
     this.systemManager?.destroyAll();
-    for (const sprite of this.placedSprites.values()) {
-      sprite.destroy();
-    }
-    this.placedSprites.clear();
     this.gridSystem = undefined;
+    this.restaurantSystem = undefined;
+    this.placementController = undefined;
     if (gameContext.systemManager === this.systemManager) {
       gameContext.systemManager = null;
     }
@@ -177,7 +138,20 @@ export class GameScene extends BaseScene {
     this.systemManager = new SystemManager(timeService);
     gameContext.systemManager = this.systemManager;
     this.gridSystem = new GridSystem(this);
+    this.restaurantSystem = new RestaurantSystem(
+      gameContext.store,
+      this.gridSystem.model,
+      new EntityFactory(this),
+    );
+    this.placementController = new PlacementController(
+      this,
+      this.gridSystem,
+      this.restaurantSystem,
+      gameContext.store,
+    );
     this.systemManager.register(this.gridSystem);
+    this.systemManager.register(this.restaurantSystem, 10);
+    this.systemManager.register(this.placementController, 20);
     if (import.meta.env.DEV) {
       this.systemManager.register(new HeartbeatSystem());
       window.__game = { store: gameContext.store, time: timeService, systems: this.systemManager };
@@ -195,20 +169,14 @@ export class GameScene extends BaseScene {
       verifyIsometricProjection();
     }
 
-    this.hoverText = this.add
-      .text(HOVER_TEXT_OFFSET, HOVER_TEXT_OFFSET, '', DEBUG_TEXT_STYLE)
+    this.toolText = this.add
+      .text(HOVER_TEXT_OFFSET, HOVER_TEXT_OFFSET + 28, '', DEBUG_TEXT_STYLE)
       .setScrollFactor(0)
       .setDepth(DepthLayer.UI);
 
-    // TEMP: remove in RG-6
-    this.gridSystem.renderer.showPreview(
-      { col: 0, row: 0 },
-      DEMO_FOOTPRINTS[this.previewFootprintIndex],
-      this.previewOrientation,
-    );
-    this.input.on('pointerdown', this.handlePointerDown);
-    this.input.keyboard?.on('keydown-R', this.rotatePreviewKey);
-    this.input.keyboard?.on('keydown-F', this.cycleFootprintKey);
+    // TEMP: replaced by shop in RG-27
+    this.input.keyboard?.on('keydown', this.handlePlacementHotkeys);
+    if (import.meta.env.DEV) this.input.keyboard?.on('keydown-S', this.logSeatsKey);
     this.input.keyboard?.on('keydown-G', this.toggleGridLinesKey);
     this.input.keyboard?.on('keydown-U', this.unlockAllKey);
 
@@ -221,27 +189,23 @@ export class GameScene extends BaseScene {
       this.currentFps = delta > 0 ? 1_000 / delta : 0;
       this.updateDebugPanel(gameContext.store);
     }
-    if (!this.hoverText) {
+    if (!this.toolText || !this.gridSystem || !this.placementController || !this.restaurantSystem) {
       return;
     }
 
     const position = this.gridSystem?.getHoveredCell() ?? null;
-    this.gridSystem?.renderer.showPreview(
-      position ?? { col: 0, row: 0 },
-      DEMO_FOOTPRINTS[this.previewFootprintIndex],
-      this.previewOrientation,
-    );
     if (!position) {
-      this.hoverText.setText('outside grid');
+      this.toolText.setText(this.getToolStatus('no table'));
       return;
     }
 
-    const cell = this.gridSystem?.model.getCell(position);
-    const occupant = cell?.occupantId ?? 'none';
-    const state = cell?.state ?? CellState.VOID;
-    this.hoverText.setText(
-      `col ${position.col}, row ${position.row}  ${state}  occupant: ${occupant}`,
-    );
+    const occupant = this.gridSystem.model.getOccupant(position);
+    const record = occupant ? gameContext.store.getPlacedObject(occupant) : undefined;
+    const isTable = record && getObjectDef(record.defId).category === ObjectCategory.TABLE;
+    const seatCount = isTable
+      ? this.restaurantSystem.seating.getSeatsForTable(record.id).length
+      : 'no table';
+    this.toolText.setText(this.getToolStatus(String(seatCount)));
   }
 
   private createDebugPanel(store: GameStore): void {
@@ -262,20 +226,10 @@ export class GameScene extends BaseScene {
     );
   }
 
-  private renderPlacedObject(
-    id: string,
-    origin: GridPosition,
-    footprint: Footprint,
-    orientation: Orientation,
-  ): void {
-    if (!this.gridSystem) {
-      return;
-    }
-    const front = this.gridSystem.model.getFrontCell(origin, footprint, orientation);
-    const sprite = placeOnGrid(this.add.image(0, 0, ImageKeys.TABLE), origin, 'object').setDepth(
-      getIsoDepth(front, DepthLayer.OBJECT),
-    );
-    this.placedSprites.set(id, sprite);
+  private getToolStatus(seats: string): string {
+    const tool = this.placementController?.getCurrentTool() ?? 'none';
+    const coins = gameContext.store.getState().player.coins;
+    return `Tool: ${tool}  Coins: ${coins}  Seats: ${seats}`;
   }
 }
 

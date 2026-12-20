@@ -45,3 +45,11 @@ To add a store action, add a typed method to `GameStore` that validates its inpu
 `GridModel` is the pure source of truth for cell state and object occupancy; `GridRenderer` only renders that model and handles visual previews. The model stores cells as `cells[row][col]`, with positions expressed as `{ col, row }`. A footprint origin is its smallest col and row; it extends toward increasing col and row. Orientation `1` rotates 90 degrees by swapping footprint cols and rows. `getFrontCell` selects the covered cell with the greatest `col + row` for depth sorting.
 
 Grid objects are identified by string ids and carry a footprint plus a `blocksMovement` flag. Add a new object type by describing its footprint and whether it blocks movement in `GridObjectInfo`; placement, movement, collision, and walkability remain model rules. Render the placed view separately, using `getFrontCell` for its isometric depth. `GridSystem` owns the model and renderer and is registered with `SystemManager`; scenes should use its facade rather than implementing grid rules.
+
+## Placeable objects and seating
+
+Object definitions live in `data/objects.ts`; `GameStore.restaurant.objects` holds serialisable `PlacedObjectRecord` values as the source of truth. `RestaurantSystem` derives grid occupancy and rendered entities from these records, so rebuilds (and future save loading) never serialize sprites or grid internals. `GridModel` and entity views are projections of the store, not alternate sources of truth.
+
+Chair facings use the screen-relative isometric convention in `utils/direction.ts`: `SE = (col + 1, row)`, `SW = (col, row + 1)`, `NW = (col - 1, row)`, and `NE = (col, row - 1)`. A chair is a seat only when the cell it faces belongs to a table; table capacity is applied in stable chair-id order. Chairs share front/back placeholder textures for mirrored directions, with `flipX` handling the mirror.
+
+To add a placeable type, add a typed definition and texture key, map its category to an entity in `EntityFactory`, and provide any category-specific view behavior there. `RestaurantSystem` stays generic: it checks definitions, persists a record, places the matching footprint in the grid, and delegates entity construction to the factory. Seating is pure logic in `SeatingModel` and has no Phaser dependency.

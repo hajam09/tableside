@@ -9,8 +9,8 @@ const HIGHLIGHT_FILL_ALPHA = 0.3;
 const TABLE_HEIGHT = 40;
 const TABLE_TEXTURE_HEIGHT = TILE_HEIGHT + TABLE_HEIGHT;
 const TABLE_RADIUS = 8;
-const CHAIR_WIDTH = 64;
-const CHAIR_HEIGHT = 96;
+const CHAIR_WIDTH = 40;
+const CHAIR_HEIGHT = 56;
 const STOVE_HEIGHT = 40;
 const STOVE_TEXTURE_HEIGHT = TILE_HEIGHT + STOVE_HEIGHT;
 const CUSTOMER_WIDTH = 48;
@@ -22,10 +22,6 @@ const BURNER_WIDTH = 24;
 const BURNER_HEIGHT = 12;
 const BURNER_OFFSET = 20;
 const OUTLINE_WIDTH = 2;
-const CHAIR_BACK_WIDTH = 36;
-const CHAIR_BACK_HEIGHT = 32;
-const CHAIR_SEAT_WIDTH = 60;
-const CHAIR_SEAT_DEPTH = 32;
 const CUSTOMER_HEAD_RADIUS = 12;
 const CUSTOMER_BODY_WIDTH = 30;
 const CUSTOMER_BODY_HEIGHT = 30;
@@ -49,7 +45,7 @@ export function generatePlaceholderTextures(scene: Phaser.Scene): void {
     drawDiamondPath(graphics);
     graphics.strokePath();
   });
-  generate(scene, ImageKeys.TABLE, TILE_WIDTH, TABLE_TEXTURE_HEIGHT, (graphics) => {
+  generate(scene, ImageKeys.TABLE_SMALL, TILE_WIDTH, TABLE_TEXTURE_HEIGHT, (graphics) => {
     drawBlock(
       graphics,
       TABLE_TEXTURE_HEIGHT,
@@ -70,39 +66,28 @@ export function generatePlaceholderTextures(scene: Phaser.Scene): void {
         TABLE_RADIUS / 2,
       );
   });
-  generate(scene, ImageKeys.CHAIR, CHAIR_WIDTH, CHAIR_HEIGHT, (graphics) => {
-    const centerX = CHAIR_WIDTH / 2;
-    const seatCenterY = CHAIR_HEIGHT - TILE_HEIGHT / 2;
-    graphics.fillStyle(PLACEHOLDER_COLORS.CHAIR_LEFT);
-    drawPolygon(graphics, [
-      { x: centerX - CHAIR_BACK_WIDTH / 2, y: seatCenterY - CHAIR_BACK_HEIGHT },
-      { x: centerX, y: seatCenterY - CHAIR_BACK_HEIGHT / 2 },
-      { x: centerX + CHAIR_BACK_WIDTH / 2, y: seatCenterY - CHAIR_BACK_HEIGHT },
-      { x: centerX + CHAIR_BACK_WIDTH / 2, y: seatCenterY },
-      { x: centerX, y: seatCenterY + CHAIR_BACK_HEIGHT / 2 },
-      { x: centerX - CHAIR_BACK_WIDTH / 2, y: seatCenterY },
-    ]);
-    graphics.fillStyle(PLACEHOLDER_COLORS.CHAIR_LEFT);
-    drawPolygon(graphics, [
-      { x: centerX - CHAIR_SEAT_WIDTH / 2, y: seatCenterY },
-      { x: centerX, y: seatCenterY + CHAIR_SEAT_DEPTH / 2 },
-      { x: centerX, y: CHAIR_HEIGHT },
-      { x: centerX - CHAIR_SEAT_WIDTH / 2, y: CHAIR_HEIGHT - CHAIR_SEAT_DEPTH / 2 },
-    ]);
-    graphics.fillStyle(PLACEHOLDER_COLORS.CHAIR_RIGHT);
-    drawPolygon(graphics, [
-      { x: centerX + CHAIR_SEAT_WIDTH / 2, y: seatCenterY },
-      { x: centerX, y: seatCenterY + CHAIR_SEAT_DEPTH / 2 },
-      { x: centerX, y: CHAIR_HEIGHT },
-      { x: centerX + CHAIR_SEAT_WIDTH / 2, y: CHAIR_HEIGHT - CHAIR_SEAT_DEPTH / 2 },
-    ]);
-    graphics.fillStyle(PLACEHOLDER_COLORS.CHAIR);
-    drawPolygon(graphics, [
-      { x: centerX, y: seatCenterY - CHAIR_SEAT_DEPTH / 2 },
-      { x: centerX + CHAIR_SEAT_WIDTH / 2, y: seatCenterY },
-      { x: centerX, y: seatCenterY + CHAIR_SEAT_DEPTH / 2 },
-      { x: centerX - CHAIR_SEAT_WIDTH / 2, y: seatCenterY },
-    ]);
+  generate(
+    scene,
+    ImageKeys.TABLE_LARGE,
+    TILE_WIDTH * 1.5,
+    TILE_HEIGHT * 1.5 + TABLE_HEIGHT,
+    (graphics) => {
+      drawBlock(
+        graphics,
+        TILE_HEIGHT * 1.5 + TABLE_HEIGHT,
+        PLACEHOLDER_COLORS.TABLE_LEFT,
+        PLACEHOLDER_COLORS.TABLE_RIGHT,
+        PLACEHOLDER_COLORS.TABLE,
+        TILE_WIDTH * 1.5,
+        TILE_HEIGHT * 1.5,
+      );
+    },
+  );
+  generate(scene, ImageKeys.CHAIR_FRONT, CHAIR_WIDTH, CHAIR_HEIGHT, (graphics) => {
+    drawChair(graphics, false);
+  });
+  generate(scene, ImageKeys.CHAIR_BACK, CHAIR_WIDTH, CHAIR_HEIGHT, (graphics) => {
+    drawChair(graphics, true);
   });
   generate(scene, ImageKeys.STOVE, TILE_WIDTH, STOVE_TEXTURE_HEIGHT, (graphics) => {
     drawBlock(
@@ -186,29 +171,54 @@ function drawBlock(
   leftColor: number,
   rightColor: number,
   topColor: number,
+  width = TILE_WIDTH,
+  footprintHeight = TILE_HEIGHT,
 ): void {
-  const halfWidth = TILE_WIDTH / 2;
-  const halfHeight = TILE_HEIGHT / 2;
+  const halfWidth = width / 2;
+  const halfHeight = footprintHeight / 2;
   const baseY = textureHeight;
   const baseSideY = baseY - halfHeight;
 
   graphics.fillStyle(leftColor);
   drawPolygon(graphics, [
     { x: 0, y: halfHeight },
-    { x: halfWidth, y: TILE_HEIGHT },
+    { x: halfWidth, y: footprintHeight },
     { x: halfWidth, y: baseY },
     { x: 0, y: baseSideY },
   ]);
   graphics.fillStyle(rightColor);
   drawPolygon(graphics, [
-    { x: TILE_WIDTH, y: halfHeight },
-    { x: halfWidth, y: TILE_HEIGHT },
+    { x: width, y: halfHeight },
+    { x: halfWidth, y: footprintHeight },
     { x: halfWidth, y: baseY },
-    { x: TILE_WIDTH, y: baseSideY },
+    { x: width, y: baseSideY },
   ]);
   graphics.fillStyle(topColor);
-  drawDiamondPath(graphics);
+  drawDiamondPath(graphics, width, footprintHeight);
   graphics.fillPath();
+}
+
+function drawChair(graphics: Phaser.GameObjects.Graphics, showBackrest: boolean): void {
+  const centerX = CHAIR_WIDTH / 2;
+  graphics.fillStyle(PLACEHOLDER_COLORS.CUSTOMER_SHADOW, 0.35);
+  graphics.fillEllipse(centerX, CHAIR_HEIGHT - 3, 30, 7);
+  graphics.fillStyle(PLACEHOLDER_COLORS.CHAIR_LEFT);
+  graphics.fillRect(centerX - 2, 35, 4, 17);
+  graphics.fillRect(centerX - 11, 40, 4, 12);
+  graphics.fillRect(centerX + 7, 40, 4, 12);
+  graphics.fillStyle(PLACEHOLDER_COLORS.CHAIR);
+  drawPolygon(graphics, [
+    { x: centerX - 15, y: 29 },
+    { x: centerX, y: 22 },
+    { x: centerX + 15, y: 29 },
+    { x: centerX, y: 36 },
+  ]);
+  if (showBackrest) {
+    graphics.fillStyle(PLACEHOLDER_COLORS.CHAIR_LEFT);
+    graphics.fillRoundedRect(centerX - 13, 5, 26, 18, 3);
+    graphics.fillStyle(PLACEHOLDER_COLORS.CHAIR_RIGHT);
+    graphics.fillRect(centerX + 8, 7, 4, 13);
+  }
 }
 
 function drawDiamondPath(

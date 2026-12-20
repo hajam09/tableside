@@ -62,6 +62,25 @@ describe('GameStore', () => {
     eventBus.off(GameEvents.LEVEL_UP, listener);
   });
 
+  it('adds and removes placed objects and rejects duplicate ids', () => {
+    const record = {
+      id: 'table-1',
+      defId: 'table_small' as const,
+      origin: { col: 5, row: 5 },
+      orientation: 0 as const,
+      facing: null,
+    };
+
+    expect(store.addPlacedObject(record)).toBe(true);
+    expect(store.getPlacedObject(record.id)).toEqual(record);
+    expect(() => store.addPlacedObject(record)).toThrow(/duplicate or empty id/);
+    expect(store.getState().restaurant.objects).toHaveLength(4);
+    expect(store.removePlacedObject(record.id)).toBe(true);
+    expect(store.removePlacedObject(record.id)).toBe(false);
+    expect(store.getPlacedObject(record.id)).toBeUndefined();
+    expect(store.getState().restaurant.objects).toHaveLength(3);
+  });
+
   it('notifies only when the selected value changes and supports unsubscribe', () => {
     const listener = vi.fn();
     const unsubscribe = store.subscribe((state) => state.player.coins, listener);

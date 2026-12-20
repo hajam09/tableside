@@ -3,7 +3,7 @@ import { createInitialState } from '../data/initialState';
 import { GameEvents } from '../constants/events';
 import { eventBus } from './EventBus';
 import { timeService } from './TimeService';
-import type { DeepReadonly, GameState } from '../types/gameState';
+import type { DeepReadonly, GameState, PlacedObjectRecord } from '../types/gameState';
 
 type Selector<T> = (state: GameState) => T;
 type Listener<T> = (value: T, previous: T) => void;
@@ -60,6 +60,32 @@ export class GameStore {
     this.updatePlayer({ coins });
     eventBus.emit(GameEvents.COINS_CHANGED, { coins, delta: -amount });
     return true;
+  }
+
+  addPlacedObject(record: PlacedObjectRecord): boolean {
+    if (!record.id || this.state.restaurant.objects.some((object) => object.id === record.id)) {
+      const message = `GameStore cannot add placed object with duplicate or empty id "${record.id}".`;
+      if (import.meta.env.DEV) {
+        throw new Error(message);
+      }
+      console.warn(message);
+      return false;
+    }
+    this.updateRestaurant([...this.state.restaurant.objects, clonePlacedObject(record)]);
+    return true;
+  }
+
+  removePlacedObject(id: string): boolean {
+    const objects = this.state.restaurant.objects.filter((object) => object.id !== id);
+    if (objects.length === this.state.restaurant.objects.length) {
+      return false;
+    }
+    this.updateRestaurant(objects);
+    return true;
+  }
+
+  getPlacedObject(id: string): DeepReadonly<PlacedObjectRecord> | undefined {
+    return this.state.restaurant.objects.find((object) => object.id === id);
   }
 
   addXp(amount: number): void {
@@ -122,6 +148,14 @@ export class GameStore {
     this.notifySubscriptions();
   }
 
+  private updateRestaurant(objects: PlacedObjectRecord[]): void {
+    this.state = freezeState({
+      ...this.state,
+      restaurant: { objects },
+    });
+    this.notifySubscriptions();
+  }
+
   private notifySubscriptions(): void {
     for (const subscription of [...this.subscriptions]) {
       subscription();
@@ -168,11 +202,22 @@ function cloneState(state: GameState): GameState {
   return {
     player: { ...state.player },
     meta: { ...state.meta },
+    restaurant: { objects: state.restaurant.objects.map(clonePlacedObject) },
   };
 }
 
 function freezeState(state: GameState): GameState {
   Object.freeze(state.player);
   Object.freeze(state.meta);
+  for (const object of state.restaurant.objects) {
+    Object.freeze(object.origin);
+    Object.freeze(object);
+  }
+  Object.freeze(state.restaurant.objects);
+  Object.freeze(state.restaurant);
   return Object.freeze(state);
+}
+
+function clonePlacedObject(record: PlacedObjectRecord): PlacedObjectRecord {
+  return { ...record, origin: { ...record.origin } };
 }

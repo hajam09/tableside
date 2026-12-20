@@ -15,6 +15,7 @@ export enum GameEvents {
   GRID_OBJECT_REMOVED = 'GRID_OBJECT_REMOVED',
   GRID_OBJECT_MOVED = 'GRID_OBJECT_MOVED',
   GRID_AREA_UNLOCKED = 'GRID_AREA_UNLOCKED',
+  TABLE_SEATS_CHANGED = 'TABLE_SEATS_CHANGED',
 }
 
 export interface GameEventPayloads {
@@ -48,4 +49,5 @@ export interface GameEventPayloads {
     bounds: GridBounds;
     positions: readonly GridPosition[];
   };
+  [GameEvents.TABLE_SEATS_CHANGED]: { tableId: string; seatCount: number };
 }
