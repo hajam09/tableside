@@ -1,0 +1,35 @@
+import type { AssetEntry } from '../types/assets';
+
+// Placeholder keys may be replaced by real files in ASSET_MANIFEST; runtime generation skips loaded keys.
+export const ImageKeys = {
+  FLOOR_A: 'tile_floor_a',
+  FLOOR_B: 'tile_floor_b',
+  TABLE: 'table',
+  CHAIR: 'chair',
+  STOVE: 'stove',
+  CUSTOMER: 'customer',
+  COIN: 'coin',
+  BUTTON: 'button',
+} as const;
+
+export const LoadingTextureKeys = {
+  TRACK: 'loading_track',
+  FILL: 'loading_fill',
+} as const;
+
+export const SpritesheetKeys = {
+  // CUSTOMER: 'customer_sheet',
+} as const;
+export const AudioKeys = {
+  // SERVICE_BELL: 'service_bell',
+} as const;
+
+export type ImageKey = (typeof ImageKeys)[keyof typeof ImageKeys];
+export type SpritesheetKey = (typeof SpritesheetKeys)[keyof typeof SpritesheetKeys];
+export type AudioKey = (typeof AudioKeys)[keyof typeof AudioKeys];
+
+export const ASSET_MANIFEST: readonly AssetEntry<ImageKey, SpritesheetKey, AudioKey>[] = [
+  // Image example: { type: 'image', key: ImageKeys.CUSTOMER, path: 'characters/customer.png' }
+  // Spritesheet example: { type: 'spritesheet', key: SpritesheetKeys.CUSTOMER, path: 'characters/customer.png', frameConfig: { frameWidth: 48 } }
+  // Audio example: { type: 'audio', key: AudioKeys.SERVICE_BELL, path: 'audio/service-bell.mp3' }
+] satisfies readonly AssetEntry<ImageKey, SpritesheetKey, AudioKey>[];
