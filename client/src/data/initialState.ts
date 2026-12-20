@@ -6,8 +6,8 @@ export const STARTING_COINS = 500;
 export const STARTING_GEMS = 5;
 export const STARTING_LEVEL = 1;
 export const STARTING_XP = 0;
-// Incremented for the persisted cooking-jobs slice.
-export const SAVE_VERSION = 5;
+// Incremented for the READY cooking-job status.
+export const SAVE_VERSION = 6;
 
 export const STARTER_OBJECTS: readonly PlacedObjectRecord[] = [
   {

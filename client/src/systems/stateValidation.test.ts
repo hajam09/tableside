@@ -6,6 +6,7 @@ import type { GameState } from '../types/gameState';
 import type { ObjectDefId } from '../data/objects';
 import { GameStore } from './GameStore';
 import { validateGameState } from './stateValidation';
+import { CookingStatus } from '../types/cooking';
 
 function mutableInitialState(): GameState {
   return JSON.parse(JSON.stringify(createInitialState(0))) as GameState;
@@ -76,6 +77,24 @@ describe('validateGameState', () => {
         'cooking.jobs[2] references unknown station "unknown-stove"',
       ]),
     );
+  });
+
+  it('accepts READY as a known status without comparing it to the current clock', () => {
+    const state = mutableInitialState();
+    state.cooking.jobs = [
+      {
+        id: 'ready-from-another-clock',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: 1_000_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.READY,
+      },
+    ];
+
+    expect(validateGameState(state).ok).toBe(true);
   });
 
   it('reports invalid amounts, levels, inventory ids, XP and missing slices together', () => {

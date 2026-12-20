@@ -8,7 +8,6 @@ import type { LevelProgress } from '../data/progression';
 import type { PlayerStats } from './gameState';
 import type { GameStateValidationResult } from '../systems/stateValidation';
 import type { CookingJob, JobProgress, StartCookingResult } from './cooking';
-import type { RecipeId } from '../data/recipes';
 
 declare global {
   interface Window {
@@ -37,6 +36,8 @@ declare global {
         jobs: () => ReadonlyArray<CookingJob>;
         progress: (jobId: string) => JobProgress | null;
         clear: () => void;
+        checkNow: () => number;
+        finishNow: (jobId: string) => boolean;
       };
     };
   }

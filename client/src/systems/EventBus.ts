@@ -59,6 +59,25 @@ class TypedEventBus {
     return true;
   }
 
+  emitSafely<E extends GameEvents>(event: E, payload: GameEventPayloads[E]): boolean {
+    const eventListeners = this.listeners.get(event);
+    if (!eventListeners?.size) return false;
+
+    let loggedListenerError = false;
+    for (const entry of [...eventListeners]) {
+      if (entry.once) eventListeners.delete(entry);
+      try {
+        entry.listener.call(entry.context, payload as never);
+      } catch (error) {
+        if (!loggedListenerError) {
+          console.error(`Listener failed while handling "${event}":`, error);
+          loggedListenerError = true;
+        }
+      }
+    }
+    return true;
+  }
+
   private addListener<E extends GameEvents>(
     event: E,
     listener: EventListener<E>,

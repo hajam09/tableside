@@ -7,7 +7,10 @@ import { getObjectDef } from '../data/objects';
 import { getRecipe, getRecipesForStation } from '../data/recipeHelpers';
 import type { RecipeId } from '../data/recipes';
 import type { RecipeDefinition } from '../types/recipes';
+import { CookingStatus } from '../types/cooking';
 import { formatCoins, formatDuration } from '../utils/format';
+import { getTimeSinceReady } from '../systems/cooking/cookingRules';
+import { timeService } from '../systems/TimeService';
 import { selectCanAfford, selectLevel } from '../systems/selectors';
 import { gameContext } from '../systems/GameContext';
 import { eventBus } from '../systems/EventBus';
@@ -112,7 +115,7 @@ export class RecipePickerPanel {
       this.rows.push(this.createRecipeRow(recipe, -241 + index * 34));
     });
     this.cookingHeading = this.scene.add
-      .text(-320, 112, 'Currently cooking', {
+      .text(-320, 112, 'Currently cooking / ready', {
         fontFamily: 'Arial',
         fontSize: '16px',
         color: '#ffffff',
@@ -130,11 +133,19 @@ export class RecipePickerPanel {
   update(): void {
     const cooking = gameContext.cookingSystem;
     for (const line of this.cookingLines) {
+      const job = gameContext.store.getCookingJob(line.jobId);
+      if (!job) continue;
+      if (job.status === CookingStatus.READY) {
+        line.text
+          .setText(`Ready! · ready for ${formatDuration(getTimeSinceReady(job, timeService.now()))}`)
+          .setColor('#73e58c');
+        continue;
+      }
       const progress = cooking?.getProgress(line.jobId);
       if (!progress) continue;
-      line.text.setText(
-        progress.isFinished ? 'finishing...' : `finishing in ${formatDuration(progress.remainingMs)}`,
-      );
+      line.text
+        .setText(`finishing in ${formatDuration(progress.remainingMs)}`)
+        .setColor('#ffffff');
     }
   }
 

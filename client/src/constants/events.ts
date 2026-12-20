@@ -16,6 +16,8 @@ export enum GameEvents {
   INVENTORY_CHANGED = 'INVENTORY_CHANGED',
   PROFILE_CHANGED = 'PROFILE_CHANGED',
   COOKING_STARTED = 'COOKING_STARTED',
+  COOKING_FINISHED = 'COOKING_FINISHED',
+  COOKING_CATCHUP = 'COOKING_CATCHUP',
   COOKING_JOBS_CHANGED = 'COOKING_JOBS_CHANGED',
   GRID_OBJECT_PLACED = 'GRID_OBJECT_PLACED',
   GRID_OBJECT_REMOVED = 'GRID_OBJECT_REMOVED',
@@ -46,6 +48,16 @@ export interface GameEventPayloads {
     startedAt: number;
     durationMs: Milliseconds;
   };
+  [GameEvents.COOKING_FINISHED]: {
+    jobId: string;
+    stationObjectId: string;
+    slotIndex: number;
+    recipeId: RecipeId;
+    readyAt: number;
+    detectedAt: number;
+    wasOffline: boolean;
+  };
+  [GameEvents.COOKING_CATCHUP]: { count: number; recipeIds: RecipeId[] };
   [GameEvents.COOKING_JOBS_CHANGED]: { stationObjectId: string };
   [GameEvents.GRID_OBJECT_PLACED]: {
     id: string;

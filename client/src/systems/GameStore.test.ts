@@ -5,6 +5,8 @@ import { GameStore } from './GameStore';
 import { Direction } from '../utils/direction';
 import { MAX_LEVEL } from '../constants/gameConstants';
 import { CookingStatus } from '../types/cooking';
+import { validateGameState } from './stateValidation';
+import { installCookingStoreDevMethod } from '../dev/cookingStoreDebug';
 
 describe('GameStore', () => {
   let store: GameStore;
@@ -158,7 +160,7 @@ describe('GameStore', () => {
     expect(fresh.inventory.objects).toEqual({});
     expect(Object.values(fresh.stats).every((count) => count === 0)).toBe(true);
     expect(fresh.meta.lastSavedAt).toBeNull();
-    expect(fresh.meta.saveVersion).toBe(5);
+    expect(fresh.meta.saveVersion).toBe(6);
   });
 
   it('keeps the complete state JSON-serializable and valid', async () => {
@@ -219,6 +221,59 @@ describe('GameStore', () => {
     expect(changed).toHaveBeenCalledWith({ stationObjectId: 'stove-a' });
     expect(changed).toHaveBeenCalledWith({ stationObjectId: 'stove-b' });
     eventBus.off(GameEvents.COOKING_JOBS_CHANGED, changed);
+  });
+
+  it('marks a cooking job ready exactly once and increments dishes cooked atomically', () => {
+    installCookingStoreDevMethod(store);
+    store.addCookingJob({
+      id: 'ready-once',
+      stationObjectId: 'stove-ready',
+      slotIndex: 0,
+      recipeId: 'fried_egg',
+      startedAt: 1,
+      durationMs: 30_000,
+      ingredientCostPaid: 5,
+      status: CookingStatus.COOKING,
+    });
+    const changed = vi.fn();
+    eventBus.on(GameEvents.COOKING_JOBS_CHANGED, changed);
+    changed.mockClear();
+
+    expect(store.markCookingJobReady('ready-once')).toBe(true);
+    expect(store.getCookingJob('ready-once')?.status).toBe(CookingStatus.READY);
+    expect(store.getState().stats.dishesCooked).toBe(1);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledWith({ stationObjectId: 'stove-ready' });
+    const readyState = store.getState();
+    expect(store.markCookingJobReady('ready-once')).toBe(false);
+    expect(store.markCookingJobReady('missing')).toBe(false);
+    expect(store.getState()).toBe(readyState);
+    expect(store.getState().stats.dishesCooked).toBe(1);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(
+      store.replaceCookingJobForDev({
+        ...store.getCookingJob('ready-once')!,
+        status: CookingStatus.COOKING,
+      }),
+    ).toBe(false);
+    eventBus.off(GameEvents.COOKING_JOBS_CHANGED, changed);
+  });
+
+  it('round-trips READY jobs through JSON validation', () => {
+    store.addCookingJob({
+      id: 'ready-json',
+      stationObjectId: 'starter-stove',
+      slotIndex: 0,
+      recipeId: 'fried_egg',
+      startedAt: 1,
+      durationMs: 30_000,
+      ingredientCostPaid: 5,
+      status: CookingStatus.COOKING,
+    });
+    store.markCookingJobReady('ready-json');
+    const parsed: unknown = JSON.parse(JSON.stringify(store.getState()));
+    expect(parsed).toEqual(store.getState());
+    expect(validateGameState(parsed).ok).toBe(true);
   });
 
   it('adds and removes placed objects and rejects duplicate ids', () => {

@@ -180,7 +180,9 @@ function validateCookingJobs(
     if (!isNonNegativeInteger(job.ingredientCostPaid)) {
       errors.push(`${path}.ingredientCostPaid must be a non-negative integer`);
     }
-    if (job.status !== CookingStatus.COOKING) errors.push(`${path}.status is unknown`);
+    if (!Object.values(CookingStatus).includes(job.status as CookingStatus)) {
+      errors.push(`${path}.status is unknown`);
+    }
   });
 }
 

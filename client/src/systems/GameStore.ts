@@ -222,8 +222,26 @@ export class GameStore {
       ...this.state,
       cooking: { jobs: [...this.state.cooking.jobs, { ...job }] },
     });
-    eventBus.emit(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId: job.stationObjectId });
-    // dishesCooked increments when a dish finishes in RG-13, not when its job starts.
+    eventBus.emitSafely(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId: job.stationObjectId });
+    // Dishes count when their jobs transition to READY, not when cooking starts.
+    return true;
+  }
+
+  markCookingJobReady(id: string): boolean {
+    const job = this.state.cooking.jobs.find(
+      (candidate) => candidate.id === id && candidate.status === CookingStatus.COOKING,
+    );
+    if (!job) return false;
+    this.update({
+      ...this.state,
+      stats: { ...this.state.stats, dishesCooked: this.state.stats.dishesCooked + 1 },
+      cooking: {
+        jobs: this.state.cooking.jobs.map((candidate) =>
+          candidate.id === id ? { ...candidate, status: CookingStatus.READY } : candidate,
+        ),
+      },
+    });
+    eventBus.emitSafely(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId: job.stationObjectId });
     return true;
   }
 
@@ -234,7 +252,7 @@ export class GameStore {
       ...this.state,
       cooking: { jobs: this.state.cooking.jobs.filter((candidate) => candidate.id !== id) },
     });
-    eventBus.emit(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId: job.stationObjectId });
+    eventBus.emitSafely(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId: job.stationObjectId });
     return true;
   }
 
@@ -303,7 +321,7 @@ export class GameStore {
       }
     }
     for (const stationObjectId of new Set(previous.cooking.jobs.map((job) => job.stationObjectId))) {
-      eventBus.emit(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId });
+      eventBus.emitSafely(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId });
     }
   }
 

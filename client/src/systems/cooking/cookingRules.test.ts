@@ -10,7 +10,12 @@ import {
   canStartCooking,
   createCookingJob,
   getFreeSlotIndex,
+  getJobReadyAt,
   getJobProgress,
+  getJobsToFinish,
+  getNextReadyAt,
+  getTimeSinceReady,
+  isJobFinished,
 } from './cookingRules';
 
 const station: Station = {
@@ -74,6 +79,47 @@ describe('cooking rules', () => {
     });
   });
 
+  it('derives the exact ready time and completion boundary', () => {
+    const cooking = job('one', 0);
+    expect(getJobReadyAt(cooking)).toBe(31_000);
+    expect(isJobFinished(cooking, 30_999)).toBe(false);
+    expect(isJobFinished(cooking, 31_000)).toBe(true);
+    expect(isJobFinished(cooking, 90_000)).toBe(true);
+  });
+
+  it('finds the next cooking completion and ignores READY jobs', () => {
+    const first = job('first', 0, 1_000);
+    const later = job('later', 1, 2_000);
+    expect(getNextReadyAt([])).toBeNull();
+    expect(getNextReadyAt([first])).toBe(31_000);
+    expect(getNextReadyAt([later, first])).toBe(31_000);
+    expect(getNextReadyAt([{ ...first, status: CookingStatus.READY }])).toBeNull();
+  });
+
+  it('returns only due cooking jobs in ready-time and stable id order', () => {
+    const late = job('late', 0, 2_000);
+    const tieB = job('b', 1, 1_000);
+    const tieA = job('a', 2, 1_000);
+    const ready = { ...job('ready', 3, 0), status: CookingStatus.READY };
+    expect(getJobsToFinish([late, ready, tieB, tieA], 30_999)).toEqual([]);
+    expect(getJobsToFinish([late, ready], 32_000)).toEqual([late]);
+    expect(getJobsToFinish([late, tieB, tieA, ready], 33_000)).toEqual([tieA, tieB, late]);
+  });
+
+  it('derives elapsed time since readiness and keeps READY progress stable', () => {
+    const cooking = job('one', 0);
+    const ready = { ...cooking, status: CookingStatus.READY };
+    expect(getTimeSinceReady(cooking, 30_999)).toBe(0);
+    expect(getTimeSinceReady(cooking, 31_000)).toBe(0);
+    expect(getTimeSinceReady(cooking, 32_500)).toBe(1_500);
+    expect(getJobProgress(ready, 0)).toEqual({
+      elapsedMs: 30_000,
+      remainingMs: 0,
+      ratio: 1,
+      isFinished: true,
+    });
+  });
+
   it('reports start failures in the documented order and allows exact funds', () => {
     const recipe = getRecipe('fried_egg');
     const stationDef = { type: StationType.STOVE, slots: 2 };
@@ -122,6 +168,21 @@ describe('cooking rules', () => {
       reason: StartCookingFailure.INSUFFICIENT_FUNDS,
     });
     expect(canStartCooking(params)).toEqual({ ok: true, slotIndex: 0 });
+    expect(
+      canStartCooking({
+        ...params,
+        existingJobs: [{ ...job('ready', 0), status: CookingStatus.READY }],
+      }),
+    ).toEqual({ ok: true, slotIndex: 1 });
+    expect(
+      canStartCooking({
+        ...params,
+        existingJobs: [
+          { ...job('ready-a', 0), status: CookingStatus.READY },
+          { ...job('ready-b', 1), status: CookingStatus.READY },
+        ],
+      }),
+    ).toEqual({ ok: false, reason: StartCookingFailure.NO_FREE_SLOT });
     expect(
       canStartCooking({
         ...params,

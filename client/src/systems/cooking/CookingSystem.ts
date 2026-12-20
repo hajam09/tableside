@@ -1,4 +1,5 @@
 import { GameEvents } from '../../constants/events';
+import { OFFLINE_FINISH_THRESHOLD_MS } from '../../constants/gameConstants';
 import { getObjectDef } from '../../data/objects';
 import { getRecipe } from '../../data/recipeHelpers';
 import type { RecipeId } from '../../data/recipes';
@@ -9,10 +10,26 @@ import { BaseSystem } from '../BaseSystem';
 import { eventBus } from '../EventBus';
 import type { GameStore } from '../GameStore';
 import type { StationModel } from '../restaurant/StationModel';
-import { canStartCooking, createCookingJob, getJobProgress } from './cookingRules';
+import {
+  canStartCooking,
+  createCookingJob,
+  getJobProgress,
+  getJobReadyAt,
+  getJobsToFinish,
+  getNextReadyAt,
+} from './cookingRules';
 
 /** Orchestrates cooking starts while keeping job progress derived from wall-clock timestamps. */
 export class CookingSystem extends BaseSystem {
+  override readonly runWhenPaused = true;
+  private nextReadyAt: number | null = null;
+  private listenersActive = false;
+
+  private readonly handleJobsChanged = (): void => this.recomputeNextReadyAt();
+  private readonly handleResume = (): void => {
+    this.checkNow();
+  };
+
   constructor(
     private readonly store: GameStore,
     private readonly stations: StationModel,
@@ -22,10 +39,20 @@ export class CookingSystem extends BaseSystem {
   }
 
   init(): void {
+    if (!this.listenersActive) {
+      eventBus.on(GameEvents.COOKING_JOBS_CHANGED, this.handleJobsChanged);
+      eventBus.on(GameEvents.TAB_RESUMED, this.handleResume);
+      eventBus.on(GameEvents.GAME_RESUMED, this.handleResume);
+      this.listenersActive = true;
+    }
     this.rebuildFromState();
   }
 
-  update(): void {}
+  update(): void {
+    if (this.nextReadyAt !== null && this.time.now() >= this.nextReadyAt) {
+      this.processFinishedJobs();
+    }
+  }
 
   startCooking(stationObjectId: string, recipeId: RecipeId): StartCookingResult {
     const station = this.stations.getStation(stationObjectId);
@@ -91,6 +118,51 @@ export class CookingSystem extends BaseSystem {
     return job ? getJobProgress(job, this.time.now()) : null;
   }
 
+  checkNow(): number {
+    return this.processFinishedJobs();
+  }
+
+  processFinishedJobs(): number {
+    const now = this.time.now();
+    const dueJobs = getJobsToFinish(this.store.getAllCookingJobs(), now);
+    let finishedCount = 0;
+    const offlineJobs: CookingJob[] = [];
+    let loggedError = false;
+
+    for (const job of dueJobs) {
+      try {
+        if (!this.store.markCookingJobReady(job.id)) continue;
+        finishedCount += 1;
+        const readyAt = getJobReadyAt(job);
+        const wasOffline = now - readyAt > OFFLINE_FINISH_THRESHOLD_MS;
+        if (wasOffline) offlineJobs.push(job);
+        eventBus.emitSafely(GameEvents.COOKING_FINISHED, {
+          jobId: job.id,
+          stationObjectId: job.stationObjectId,
+          slotIndex: job.slotIndex,
+          recipeId: job.recipeId,
+          readyAt,
+          detectedAt: now,
+          wasOffline,
+        });
+      } catch (error) {
+        if (import.meta.env.DEV && !loggedError) {
+          console.error('[Cooking] Failed to process a finished job; continuing catch-up.', error);
+          loggedError = true;
+        }
+      }
+    }
+
+    if (offlineJobs.length > 0) {
+      eventBus.emitSafely(GameEvents.COOKING_CATCHUP, {
+        count: offlineJobs.length,
+        recipeIds: offlineJobs.map((job) => job.recipeId),
+      });
+    }
+    this.recomputeNextReadyAt();
+    return finishedCount;
+  }
+
   clearJobs(): void {
     for (const job of [...this.store.getAllCookingJobs()]) this.store.removeCookingJob(job.id);
   }
@@ -110,7 +182,19 @@ export class CookingSystem extends BaseSystem {
         this.store.removeCookingJob(job.id);
       }
     }
+    this.recomputeNextReadyAt();
+    this.checkNow();
   }
 
-  destroy(): void {}
+  destroy(): void {
+    if (!this.listenersActive) return;
+    eventBus.off(GameEvents.COOKING_JOBS_CHANGED, this.handleJobsChanged);
+    eventBus.off(GameEvents.TAB_RESUMED, this.handleResume);
+    eventBus.off(GameEvents.GAME_RESUMED, this.handleResume);
+    this.listenersActive = false;
+  }
+
+  private recomputeNextReadyAt(): void {
+    this.nextReadyAt = getNextReadyAt(this.store.getAllCookingJobs());
+  }
 }

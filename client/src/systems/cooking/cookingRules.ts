@@ -23,6 +23,9 @@ export function getFreeSlotIndex(
 }
 
 export function getJobProgress(job: CookingJob, now: number): JobProgress {
+  if (job.status === CookingStatus.READY) {
+    return { elapsedMs: job.durationMs, remainingMs: 0, ratio: 1, isFinished: true };
+  }
   const elapsedMs = Math.max(0, now - job.startedAt);
   const remainingMs = Math.max(0, job.durationMs - elapsedMs);
   const isFinished = now >= job.startedAt + job.durationMs;
@@ -32,6 +35,36 @@ export function getJobProgress(job: CookingJob, now: number): JobProgress {
     ratio: Math.min(1, Math.max(0, elapsedMs / job.durationMs)),
     isFinished,
   };
+}
+
+export function getJobReadyAt(job: CookingJob): number {
+  return job.startedAt + job.durationMs;
+}
+
+export function isJobFinished(job: CookingJob, now: number): boolean {
+  return now >= getJobReadyAt(job);
+}
+
+export function getNextReadyAt(jobs: ReadonlyArray<CookingJob>): number | null {
+  let nextReadyAt: number | null = null;
+  for (const job of jobs) {
+    if (job.status !== CookingStatus.COOKING) continue;
+    const readyAt = getJobReadyAt(job);
+    if (nextReadyAt === null || readyAt < nextReadyAt) nextReadyAt = readyAt;
+  }
+  return nextReadyAt;
+}
+
+export function getJobsToFinish(jobs: ReadonlyArray<CookingJob>, now: number): CookingJob[] {
+  return jobs
+    .filter((job) => job.status === CookingStatus.COOKING && isJobFinished(job, now))
+    .sort((first, second) =>
+      getJobReadyAt(first) - getJobReadyAt(second) || first.id.localeCompare(second.id),
+    );
+}
+
+export function getTimeSinceReady(job: CookingJob, now: number): number {
+  return Math.max(0, now - getJobReadyAt(job));
 }
 
 export function canStartCooking(params: {
@@ -53,6 +86,7 @@ export function canStartCooking(params: {
   if (params.playerLevel < params.recipe.unlockLevel) {
     return { ok: false, reason: StartCookingFailure.RECIPE_LOCKED };
   }
+  // READY jobs deliberately keep occupying their burners until RG-14 adds collection.
   const slotIndex = getFreeSlotIndex(params.stationDefinition.slots, params.existingJobs);
   if (slotIndex === null) return { ok: false, reason: StartCookingFailure.NO_FREE_SLOT };
   if (params.coins < params.recipe.ingredientCost) {

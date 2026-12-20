@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { DepthLayer } from '../../constants/depth';
 import { GameEvents } from '../../constants/events';
+import { CookingStatus } from '../../types/cooking';
 import { getObjectDef } from '../../data/objects';
 import { getRecipe } from '../../data/recipeHelpers';
 import { getIsoDepth, gridToWorldBase } from '../../utils/math';
@@ -15,8 +16,10 @@ interface IndicatorView {
   container: Phaser.GameObjects.Container;
   icon: Phaser.GameObjects.Image;
   bar: Phaser.GameObjects.Graphics;
-  label: Phaser.GameObjects.Text;
+  badge: Phaser.GameObjects.Graphics;
+  check: Phaser.GameObjects.Text;
   jobId: string | null;
+  ready: boolean;
 }
 
 /** Reuses world-space job indicators and derives progress from the cooking system each frame. */
@@ -25,6 +28,20 @@ export class CookingIndicatorSystem extends BaseSystem {
 
   private readonly handleJobsChanged = (): void => this.rebuildFromState();
   private readonly handleStationsChanged = (): void => this.rebuildFromState();
+  private readonly handleFinished = (payload: { jobId: string; wasOffline: boolean }): void => {
+    if (payload.wasOffline) return;
+    const indicator = this.pool.find((entry) => entry.jobId === payload.jobId);
+    if (!indicator) return;
+    this.scene.tweens.killTweensOf(indicator.container);
+    indicator.container.setScale(1);
+    this.scene.tweens.add({
+      targets: indicator.container,
+      scale: 1.12,
+      duration: 125,
+      yoyo: true,
+      ease: 'Sine.easeOut',
+    });
+  };
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -39,6 +56,7 @@ export class CookingIndicatorSystem extends BaseSystem {
   init(): void {
     eventBus.on(GameEvents.COOKING_JOBS_CHANGED, this.handleJobsChanged);
     eventBus.on(GameEvents.STATIONS_CHANGED, this.handleStationsChanged);
+    eventBus.on(GameEvents.COOKING_FINISHED, this.handleFinished);
     this.rebuildFromState();
   }
 
@@ -46,15 +64,24 @@ export class CookingIndicatorSystem extends BaseSystem {
     for (const indicator of this.pool) {
       if (!indicator.jobId) continue;
       const progress = this.cooking.getProgress(indicator.jobId);
-      if (!progress) {
+      const job = this.store.getCookingJob(indicator.jobId);
+      if (!progress || !job) {
         indicator.container.setVisible(false);
         indicator.jobId = null;
         continue;
       }
+      if (job.status === CookingStatus.READY) {
+        indicator.bar.setVisible(false);
+        indicator.badge.setVisible(true);
+        indicator.check.setVisible(true);
+        continue;
+      }
+      indicator.bar.setVisible(true);
+      indicator.badge.setVisible(false);
+      indicator.check.setVisible(false);
       indicator.bar.clear();
       indicator.bar.fillStyle(0x252525, 0.9).fillRoundedRect(-17, 0, 34, 4, 2);
       indicator.bar.fillStyle(0x63d471, 1).fillRoundedRect(-17, 0, 34 * progress.ratio, 4, 2);
-      indicator.label.setText(progress.isFinished ? '...' : '');
     }
   }
 
@@ -76,6 +103,7 @@ export class CookingIndicatorSystem extends BaseSystem {
       const job = jobs[index];
       if (!job) {
         indicator.jobId = null;
+        this.stopBob(indicator);
         indicator.container.setVisible(false);
         return;
       }
@@ -84,6 +112,7 @@ export class CookingIndicatorSystem extends BaseSystem {
       const record = this.store.getPlacedObject(job.stationObjectId);
       if (!station || !gridObject || !record) {
         indicator.jobId = null;
+        this.stopBob(indicator);
         indicator.container.setVisible(false);
         return;
       }
@@ -103,6 +132,12 @@ export class CookingIndicatorSystem extends BaseSystem {
         .setDepth(getIsoDepth(front, DepthLayer.EFFECT))
         .setVisible(true);
       indicator.icon.setTexture(getRecipe(job.recipeId).iconKey);
+      const isReady = job.status === CookingStatus.READY;
+      if (isReady && !indicator.ready) this.startBob(indicator);
+      if (!isReady && indicator.ready) this.stopBob(indicator);
+      indicator.bar.setVisible(!isReady);
+      indicator.badge.setVisible(isReady);
+      indicator.check.setVisible(isReady);
       indicator.jobId = job.id;
     });
   }
@@ -110,7 +145,12 @@ export class CookingIndicatorSystem extends BaseSystem {
   destroy(): void {
     eventBus.off(GameEvents.COOKING_JOBS_CHANGED, this.handleJobsChanged);
     eventBus.off(GameEvents.STATIONS_CHANGED, this.handleStationsChanged);
-    for (const indicator of this.pool) indicator.container.destroy(true);
+    eventBus.off(GameEvents.COOKING_FINISHED, this.handleFinished);
+    for (const indicator of this.pool) {
+      this.stopBob(indicator);
+      this.scene.tweens.killTweensOf(indicator.container);
+      indicator.container.destroy(true);
+    }
     this.pool.length = 0;
   }
 
@@ -118,16 +158,34 @@ export class CookingIndicatorSystem extends BaseSystem {
     const icon = this.scene.add.image(0, 0, getRecipe('fried_egg').iconKey).setDisplaySize(28, 28);
     const bar = this.scene.add.graphics();
     bar.fillStyle(0x252525, 0.9).fillRoundedRect(-17, 0, 34, 4, 2);
-    const label = this.scene.add
-      .text(0, 10, '', {
-        fontFamily: 'Arial, sans-serif',
-        fontSize: '9px',
-        color: '#ffffff',
-        stroke: '#1e1e2e',
-        strokeThickness: 2,
-      })
-      .setOrigin(0.5, 0);
-    const container = this.scene.add.container(0, 0, [icon, bar, label]).setVisible(false);
-    return { container, icon, bar, label, jobId: null };
+    const badge = this.scene.add.graphics().fillStyle(0x42c66b, 1).fillCircle(12, -12, 7);
+    const check = this.scene.add
+      .text(12, -13, '✓', { fontFamily: 'Arial, sans-serif', fontSize: '10px', color: '#ffffff' })
+      .setOrigin(0.5);
+    const container = this.scene.add
+      .container(0, 0, [icon, bar, badge, check])
+      .setVisible(false);
+    badge.setVisible(false);
+    check.setVisible(false);
+    return { container, icon, bar, badge, check, jobId: null, ready: false };
+  }
+
+  private startBob(indicator: IndicatorView): void {
+    indicator.ready = true;
+    indicator.icon.y = 0;
+    this.scene.tweens.add({
+      targets: indicator.icon,
+      y: -3,
+      duration: 850,
+      ease: 'Sine.easeInOut',
+      yoyo: true,
+      repeat: -1,
+    });
+  }
+
+  private stopBob(indicator: IndicatorView): void {
+    this.scene.tweens.killTweensOf(indicator.icon);
+    indicator.icon.y = 0;
+    indicator.ready = false;
   }
 }

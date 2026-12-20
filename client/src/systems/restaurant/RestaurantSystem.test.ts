@@ -115,6 +115,7 @@ describe('RestaurantSystem', () => {
       ingredientCostPaid: 5,
       status: CookingStatus.COOKING,
     });
+    expect(store.markCookingJobReady('busy-job')).toBe(true);
 
     expect(system.remove('starter-stove')).toEqual({
       success: false,

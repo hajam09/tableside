@@ -11,7 +11,10 @@ import { CookingStatus, StartCookingFailure } from '../../types/cooking';
 import { CookingSystem } from './CookingSystem';
 
 describe('CookingSystem', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it('starts a job, charges the ingredient cost and emits both cooking events once', () => {
     const { store, cooking } = setup();
@@ -181,6 +184,252 @@ describe('CookingSystem', () => {
     cooking.destroy();
   });
 
+  it('marks a due job READY on update and emits its finish event once', () => {
+      const now = 1_000_000;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      const { store, cooking } = setup();
+      const job = {
+        id: 'due-job',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg' as const,
+        startedAt: now - 30_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      };
+      store.addCookingJob(job);
+      const finished = vi.fn();
+      const catchup = vi.fn();
+      eventBus.on(GameEvents.COOKING_FINISHED, finished);
+      eventBus.on(GameEvents.COOKING_CATCHUP, catchup);
+
+      cooking.update();
+      cooking.update();
+
+      expect(store.getCookingJob(job.id)?.status).toBe(CookingStatus.READY);
+      expect(store.getState().stats.dishesCooked).toBe(1);
+      expect(finished).toHaveBeenCalledOnce();
+      expect(finished).toHaveBeenCalledWith({
+        jobId: job.id,
+        stationObjectId: job.stationObjectId,
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        readyAt: now,
+        detectedAt: now,
+        wasOffline: false,
+      });
+      expect(catchup).not.toHaveBeenCalled();
+      expect(cooking.runWhenPaused).toBe(true);
+
+      eventBus.off(GameEvents.COOKING_FINISHED, finished);
+      eventBus.off(GameEvents.COOKING_CATCHUP, catchup);
+      cooking.destroy();
+    });
+
+    it('does not scan jobs while the cached next ready time is in the future', () => {
+      const now = 1_000_000;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      const { store, cooking } = setup();
+      store.addCookingJob({
+        id: 'future-job',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: now,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      });
+      const getJobs = vi.spyOn(store, 'getAllCookingJobs');
+
+      cooking.update();
+
+      expect(getJobs).not.toHaveBeenCalled();
+      cooking.destroy();
+    });
+
+    it('finishes overdue jobs chronologically and emits one offline catch-up event', () => {
+      const now = 1_000_000;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      const { store, cooking } = setup();
+      store.addCookingJob({
+        id: 'older',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: now - 40_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      });
+      store.addCookingJob({
+        id: 'recent',
+        stationObjectId: 'starter-stove',
+        slotIndex: 1,
+        recipeId: 'buttered_toast',
+        startedAt: now - 31_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 8,
+        status: CookingStatus.COOKING,
+      });
+      const events: Array<{ jobId: string; wasOffline: boolean }> = [];
+      const finished = (payload: { jobId: string; wasOffline: boolean }): void => {
+        events.push({ jobId: payload.jobId, wasOffline: payload.wasOffline });
+      };
+      const catchup = vi.fn();
+      eventBus.on(GameEvents.COOKING_FINISHED, finished);
+      eventBus.on(GameEvents.COOKING_CATCHUP, catchup);
+
+      expect(cooking.checkNow()).toBe(2);
+      expect(events).toEqual([
+        { jobId: 'older', wasOffline: true },
+        { jobId: 'recent', wasOffline: false },
+      ]);
+      expect(catchup).toHaveBeenCalledOnce();
+      expect(catchup).toHaveBeenCalledWith({ count: 1, recipeIds: ['fried_egg'] });
+      expect(store.getState().stats.dishesCooked).toBe(2);
+      expect(cooking.checkNow()).toBe(0);
+      expect(catchup).toHaveBeenCalledOnce();
+
+      eventBus.off(GameEvents.COOKING_FINISHED, finished);
+      eventBus.off(GameEvents.COOKING_CATCHUP, catchup);
+      cooking.destroy();
+    });
+
+    it('rebuilds loaded state by finishing overdue jobs without touching future jobs', () => {
+      const now = 100_000;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      const { store, cooking } = setup();
+      store.replaceState({
+        ...store.getState(),
+        cooking: {
+          jobs: [
+            {
+              id: 'loaded-overdue',
+              stationObjectId: 'starter-stove',
+              slotIndex: 0,
+              recipeId: 'fried_egg',
+              startedAt: 0,
+              durationMs: 30_000,
+              ingredientCostPaid: 5,
+              status: CookingStatus.COOKING,
+            },
+            {
+              id: 'loaded-future',
+              stationObjectId: 'starter-stove',
+              slotIndex: 1,
+              recipeId: 'buttered_toast',
+              startedAt: 90_000,
+              durationMs: 30_000,
+              ingredientCostPaid: 8,
+              status: CookingStatus.COOKING,
+            },
+          ],
+        },
+      });
+      const finished = vi.fn();
+      eventBus.on(GameEvents.COOKING_FINISHED, finished);
+
+      cooking.rebuildFromState();
+
+      expect(store.getCookingJob('loaded-overdue')?.status).toBe(CookingStatus.READY);
+      expect(store.getCookingJob('loaded-future')?.status).toBe(CookingStatus.COOKING);
+      expect(finished).toHaveBeenCalledOnce();
+      expect(finished).toHaveBeenCalledWith(
+        expect.objectContaining({ jobId: 'loaded-overdue', wasOffline: true }),
+      );
+
+      eventBus.off(GameEvents.COOKING_FINISHED, finished);
+      cooking.destroy();
+    });
+
+    it('does not regress READY jobs or finish jobs before their ready time after a clock reversal', () => {
+      const now = 100_000;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      const { store, cooking, time } = setup();
+      store.addCookingJob({
+        id: 'ready-already',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: now - 30_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      });
+      store.markCookingJobReady('ready-already');
+      store.addCookingJob({
+        id: 'not-due',
+        stationObjectId: 'starter-stove',
+        slotIndex: 1,
+        recipeId: 'buttered_toast',
+        startedAt: now + 10_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 8,
+        status: CookingStatus.COOKING,
+      });
+      time.setDevOffset(-20_000);
+
+      cooking.checkNow();
+
+      expect(store.getCookingJob('ready-already')?.status).toBe(CookingStatus.READY);
+      expect(store.getCookingJob('not-due')?.status).toBe(CookingStatus.COOKING);
+      cooking.destroy();
+    });
+
+    it('checks on resume, removes listeners on destroy, and isolates a failing finish listener', () => {
+      const now = 1_000_000;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      const { store, cooking } = setup();
+      store.addCookingJob({
+        id: 'finish-a',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: now - 40_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      });
+      store.addCookingJob({
+        id: 'finish-b',
+        stationObjectId: 'starter-stove',
+        slotIndex: 1,
+        recipeId: 'buttered_toast',
+        startedAt: now - 40_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 8,
+        status: CookingStatus.COOKING,
+      });
+      const originalError = console.error;
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const throwingListener = (payload: { jobId: string }): void => {
+        if (payload.jobId === 'finish-a') throw new Error('test listener failure');
+      };
+      const finished = vi.fn();
+      eventBus.on(GameEvents.COOKING_FINISHED, throwingListener);
+      eventBus.on(GameEvents.COOKING_FINISHED, finished);
+      const check = vi.spyOn(cooking, 'checkNow');
+
+      eventBus.emit(GameEvents.GAME_RESUMED, undefined);
+      eventBus.emit(GameEvents.TAB_RESUMED, { millisecondsAway: 60_000 });
+
+      expect(check).toHaveBeenCalledTimes(2);
+      expect(store.getCookingJob('finish-a')?.status).toBe(CookingStatus.READY);
+      expect(store.getCookingJob('finish-b')?.status).toBe(CookingStatus.READY);
+      expect(finished).toHaveBeenCalledTimes(2);
+      expect(error).toHaveBeenCalled();
+
+      cooking.destroy();
+      check.mockClear();
+      eventBus.emit(GameEvents.GAME_RESUMED, undefined);
+      expect(check).not.toHaveBeenCalled();
+      eventBus.off(GameEvents.COOKING_FINISHED, throwingListener);
+      eventBus.off(GameEvents.COOKING_FINISHED, finished);
+      error.mockRestore();
+      console.error = originalError;
+    });
   function setup() {
     const store = new GameStore();
     const initial = createInitialState(0);

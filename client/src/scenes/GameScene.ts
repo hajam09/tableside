@@ -36,6 +36,9 @@ import { selectLevelProgress } from '../systems/selectors';
 import { CookingSystem } from '../systems/cooking/CookingSystem';
 import { CookingIndicatorSystem } from '../systems/cooking/CookingIndicatorSystem';
 import { formatDuration } from '../utils/format';
+import { getTimeSinceReady } from '../systems/cooking/cookingRules';
+import { CookingStatus } from '../types/cooking';
+import { installCookingStoreDevMethod } from '../dev/cookingStoreDebug';
 
 export class GameScene extends BaseScene {
   private gridSystem?: GridSystem;
@@ -57,8 +60,8 @@ export class GameScene extends BaseScene {
     if (!gameContext.ui.modalOpen) gameContext.store.addXp(50);
   };
   // T advances wall-clock cooking progress; the dev game-speed multiplier does not affect it.
-  private readonly advanceTimeKey = (): void => {
-    if (!gameContext.ui.modalOpen) timeService.advance(60_000);
+  private readonly advanceTimeKey = (event: KeyboardEvent): void => {
+    if (!gameContext.ui.modalOpen) timeService.advance(event.shiftKey ? 3_600_000 : 60_000);
   };
   private readonly togglePauseKey = (): void => {
     if (gameContext.ui.modalOpen) return;
@@ -158,6 +161,11 @@ export class GameScene extends BaseScene {
         started: new Date(job.startedAt).toLocaleTimeString(),
         duration: formatDuration(job.durationMs),
         remaining: formatDuration(this.cookingSystem?.getProgress(job.id)?.remainingMs ?? 0),
+        status: job.status,
+        'ready for':
+          job.status === CookingStatus.READY
+            ? formatDuration(getTimeSinceReady(job, timeService.now()))
+            : '',
       })),
     );
   };
@@ -357,6 +365,15 @@ export class GameScene extends BaseScene {
           jobs: () => gameContext.store.getAllCookingJobs(),
           progress: (jobId) => this.cookingSystem?.getProgress(jobId) ?? null,
           clear: () => this.cookingSystem?.clearJobs(),
+          checkNow: () => this.cookingSystem?.checkNow() ?? 0,
+          finishNow: (jobId) => {
+            const job = gameContext.store.getCookingJob(jobId);
+            if (!job) return false;
+            const startedAt = Math.max(0, timeService.now() - job.durationMs - 1);
+            if (!gameContext.store.replaceCookingJobForDev({ ...job, startedAt })) return false;
+            this.cookingSystem?.checkNow();
+            return true;
+          },
         },
       };
       this.input.keyboard?.on('keydown-C', this.addCoinsKey);
@@ -374,6 +391,7 @@ export class GameScene extends BaseScene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup);
     this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup);
     if (import.meta.env.DEV) {
+      installCookingStoreDevMethod(gameContext.store);
       verifyIsometricProjection();
     }
 

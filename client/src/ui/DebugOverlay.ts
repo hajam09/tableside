@@ -4,6 +4,7 @@ import { gameContext } from '../systems/GameContext';
 import { getObjectDef } from '../data/objects';
 import { formatCoins } from '../utils/format';
 import { selectLevelProgress } from '../systems/selectors';
+import { CookingStatus } from '../types/cooking';
 
 /** Screen-space development HUD; reads game state and systems through shared context. */
 export class DebugOverlay {
@@ -51,6 +52,7 @@ export class DebugOverlay {
       ? gameContext.store.getCookingJobsForStation(station.objectId)
       : [];
     const cookingJobs = gameContext.store.getAllCookingJobs();
+    const readyJobs = cookingJobs.filter((job) => job.status === CookingStatus.READY).length;
     const tool = gameContext.placementController?.getCurrentTool() ?? 'none';
     const selectedItem = tool === 'none' ? undefined : getObjectDef(tool);
     const inventoryTotal = Object.values(state.inventory.objects).reduce(
@@ -70,7 +72,7 @@ export class DebugOverlay {
       [
         `Item: ${selectedItem ? `${selectedItem.name} ${selectedCost} unlock ${selectedItem.unlockLevel} ambience ${selectedItem.ambience ?? 0}` : 'none'}  Seats: ${seats ?? 'no table'}`,
         `Station: ${station ? `${station.status} work (${station.workCell.col},${station.workCell.row}) slots ${station.slots}` : 'no station'}`,
-        `Cooking: ${cookingJobs.length} jobs${station ? `  Hovered station: ${stationJobs.length}/${station.slots}` : ''}`,
+        `Cooking: ${cookingJobs.length} jobs (${readyJobs} ready)${station ? `  Hovered station: ${stationJobs.length}/${station.slots}` : ''}`,
         `Hover: ${hover ? `${hover.col},${hover.row}` : 'none'}  Zoom: ${camera?.getZoom().toFixed(2) ?? '1.00'}`,
         `Camera: ${center ? `${center.x.toFixed(0)},${center.y.toFixed(0)}` : 'n/a'}  Drag: ${camera?.isDragging() ? 'yes' : 'no'}`,
       ].join('\n'),

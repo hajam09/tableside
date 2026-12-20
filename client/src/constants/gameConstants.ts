@@ -14,6 +14,7 @@ export const ISO_ORIGIN = {
 } as const;
 export const CHARACTER_FOOT_OFFSET = 8;
 export const CUSTOMER_WALK_DURATION_MS: Milliseconds = 2400;
+export const OFFLINE_FINISH_THRESHOLD_MS: Milliseconds = 5000;
 export const HOVER_TEXT_OFFSET = 12;
 export const DIAMOND_EDGE_INSET = 1;
 export const TITLE = 'Restaurant Game';

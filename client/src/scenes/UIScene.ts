@@ -9,6 +9,7 @@ import { eventBus } from '../systems/EventBus';
 import { ObjectCategory } from '../data/objects';
 import { StationStatus } from '../systems/restaurant/StationModel';
 import { RecipePickerPanel } from '../ui/RecipePickerPanel';
+import { getRecipe } from '../data/recipeHelpers';
 
 export class UIScene extends BaseScene {
   private overlay?: DebugOverlay;
@@ -30,10 +31,30 @@ export class UIScene extends BaseScene {
     }
     this.recipePicker?.open(payload.objectId);
   };
+  private readonly handleCookingFinished = (payload: {
+    recipeId: Parameters<typeof getRecipe>[0];
+    stationObjectId: string;
+    wasOffline: boolean;
+  }): void => {
+    if (payload.wasOffline) return;
+    // RG-38 may call CameraController.focusOn for the station when a dish finishes.
+    eventBus.emit(GameEvents.TOAST_REQUESTED, {
+      text: `${getRecipe(payload.recipeId).name} is ready!`,
+      durationMs: 2_500,
+    });
+  };
+  private readonly handleCookingCatchup = (payload: { count: number }): void => {
+    eventBus.emit(GameEvents.TOAST_REQUESTED, {
+      text: `${payload.count} ${payload.count === 1 ? 'dish' : 'dishes'} finished while you were away`,
+      durationMs: 3_000,
+    });
+  };
   private readonly cleanup = (): void => {
     this.recipePicker?.destroy();
     this.recipePicker = undefined;
     eventBus.off(GameEvents.OBJECT_CLICKED, this.handleObjectClicked);
+    eventBus.off(GameEvents.COOKING_FINISHED, this.handleCookingFinished);
+    eventBus.off(GameEvents.COOKING_CATCHUP, this.handleCookingCatchup);
     this.overlay?.destroy();
     this.overlay = undefined;
     this.toastLayer?.destroy();
@@ -52,6 +73,8 @@ export class UIScene extends BaseScene {
     this.toastLayer = new ToastLayer(this);
     this.recipePicker = new RecipePickerPanel(this);
     eventBus.on(GameEvents.OBJECT_CLICKED, this.handleObjectClicked);
+    eventBus.on(GameEvents.COOKING_FINISHED, this.handleCookingFinished);
+    eventBus.on(GameEvents.COOKING_CATCHUP, this.handleCookingCatchup);
     gameContext.toastLayer = this.toastLayer;
     if (import.meta.env.DEV) this.overlay = new DebugOverlay(this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup);

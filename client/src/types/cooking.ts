@@ -3,7 +3,8 @@ import type { RecipeId } from '../data/recipes';
 
 export enum CookingStatus {
   COOKING = 'COOKING',
-  // READY arrives in RG-14; BURNT arrives in RG-15. Keep the status field stable.
+  READY = 'READY',
+  // BURNT arrives in RG-15. Keep the status field stable.
 }
 
 export interface CookingJob {

@@ -97,10 +97,11 @@ Placeable/shop items extend the same `ObjectDefinition` catalog in `data/objects
 ## Cooking
 
 `GameState.cooking.jobs` stores plain `CookingJob` records: job/station ids, burner slot,
-recipe id, start timestamp, duration snapshot, ingredient cost paid, and status. Timers never
-store countdowns; progress is derived from `TimeService.now()` and the job's start/duration, so
-tab hiding, pausing, and game-speed changes do not alter elapsed wall-clock time. Recipe duration
-and ingredient cost are snapshotted when a job starts.
+recipe id, start timestamp, duration snapshot, ingredient cost paid, and status. The lifecycle is
+`COOKING -> READY` here, collection in RG-14, and `BURNT` in RG-15. Timers never store countdowns
+or a ready timestamp: ready time is derived as `startedAt + durationMs`. Progress and time since
+ready derive from `TimeService.now()`, so tab hiding, pausing, and game-speed changes do not alter
+elapsed wall-clock time. Recipe duration and ingredient cost are snapshotted when a job starts.
 
 `CookingSystem` applies the pure rules in `cookingRules.ts` in this order: station exists, object
 is a station, station is usable (not blocked), recipe matches station type, recipe is unlocked,
@@ -108,6 +109,13 @@ free burner exists, then coins are sufficient. It spends the ingredient cost bef
 job and reverses the spend and matching statistic if job creation unexpectedly fails. The
 temporary `RecipePickerPanel` reads recipes and state and starts jobs through the system;
 `CookingIndicatorSystem` renders pooled world-space icons and progress derived each frame.
-`GameContext.ui.modalOpen` blocks world, placement, and camera input while the picker is open.
-RG-13 adds completion and READY transitions; RG-14 adds collecting/serving, and RG-15 adds
-burning.
+
+Completion detection caches the earliest `readyAt` among COOKING jobs. Updates do O(1) work while
+that time is in the future; when due, one pass reads the wall clock once, orders all due jobs by
+ready time and id, and idempotently transitions each to READY. The pass also runs on scene/state
+rebuild and after tab/game resume, catching up every job that finished while the player was away.
+This intentionally uses no `setTimeout` or `setInterval`: browsers throttle background timers, but
+the wall-clock timestamp remains exact and the resume catch-up pass detects every due job.
+Individual `COOKING_FINISHED` events precede a single `COOKING_CATCHUP` event for offline finishes.
+READY jobs continue occupying their burners until RG-14 adds collection. `GameContext.ui.modalOpen`
+blocks world, placement, and camera input while the picker is open.
