@@ -27,6 +27,7 @@ export function validateGameState(value: unknown): GameStateValidationResult {
   const stats = requiredRecord(value.stats, 'stats', errors);
   const restaurant = requiredRecord(value.restaurant, 'restaurant', errors);
   const cooking = requiredRecord(value.cooking, 'cooking', errors);
+  const dishes = requiredRecord(value.dishes, 'dishes', errors);
 
   if (profile) {
     const name = profile.restaurantName;
@@ -105,6 +106,20 @@ export function validateGameState(value: unknown): GameStateValidationResult {
       errors.push('cooking.jobs must be an array');
     } else {
       validateCookingJobs(cooking.jobs, restaurant, errors);
+    }
+    if (dishes) {
+      const stock = requiredRecord(dishes.stock, 'dishes.stock', errors);
+      if (stock) {
+        for (const [recipeId, count] of Object.entries(stock)) {
+          if (!RECIPE_IDS.includes(recipeId as (typeof RECIPE_IDS)[number])) {
+            errors.push(`dishes.stock has unknown recipe "${recipeId}"`);
+          }
+          if (!isNonNegativeInteger(count) || count === 0) {
+            errors.push(`dishes.stock.${recipeId} must be a positive integer`);
+          }
+        }
+        // Capacity may change between versions; saves remain valid when stock exceeds it.
+      }
     }
   }
 

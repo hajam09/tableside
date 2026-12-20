@@ -8,9 +8,13 @@ import type { DeepReadonly, GameState, PlacedObjectRecord, PlayerStats } from '.
 import type { CookingJob } from '../types/cooking';
 import { CookingStatus } from '../types/cooking';
 import { RECIPE_IDS } from '../data/recipes';
+import type { RecipeId } from '../data/recipes';
+import type { CollectResult, DishStock } from '../types/dishes';
+import { CollectFailure } from '../types/dishes';
 import { eventBus } from './EventBus';
 import { timeService } from './TimeService';
 import { validateGameState } from './stateValidation';
+import { getDishStockCapacity } from './cooking/collectRules';
 
 type Selector<T> = (state: GameState) => T;
 type Listener<T> = (value: T, previous: T) => void;
@@ -245,6 +249,94 @@ export class GameStore {
     return true;
   }
 
+  collectCookingJob(id: string, capacity: number): CollectResult {
+    const job = this.state.cooking.jobs.find((candidate) => candidate.id === id);
+    if (!job) return { success: false, reason: CollectFailure.UNKNOWN_JOB, jobId: id };
+    if (job.status !== CookingStatus.READY) {
+      return { success: false, reason: CollectFailure.NOT_READY, jobId: id };
+    }
+    if (this.getTotalDishCount() >= capacity) {
+      return { success: false, reason: CollectFailure.STOCK_FULL, jobId: id };
+    }
+
+    const count = (this.state.dishes.stock[job.recipeId] ?? 0) + 1;
+    const stock = { ...this.state.dishes.stock, [job.recipeId]: count };
+    const result = {
+      success: true as const,
+      jobId: job.id,
+      stationObjectId: job.stationObjectId,
+      slotIndex: job.slotIndex,
+      recipeId: job.recipeId,
+    };
+    this.update({
+      ...this.state,
+      cooking: {
+        jobs: this.state.cooking.jobs.filter((candidate) => candidate.id !== id),
+      },
+      dishes: { stock },
+    });
+    const total = this.getTotalDishCount();
+    eventBus.emitSafely(GameEvents.DISH_COLLECTED, result);
+    eventBus.emitSafely(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId: job.stationObjectId });
+    eventBus.emitSafely(GameEvents.DISH_STOCK_CHANGED, {
+      recipeId: job.recipeId,
+      count,
+      delta: 1,
+      total,
+    });
+    // dishesCooked was counted when the job finished; dishesServed is for RG-20.
+    return result;
+  }
+
+  removeDishFromStock(recipeId: RecipeId, count = 1): boolean {
+    if (!this.isKnownRecipe(recipeId) || !this.isValidAmount(count)) return false;
+    const previousCount = this.state.dishes.stock[recipeId] ?? 0;
+    if (previousCount < count) return false;
+    if (count === 0) return true;
+    const nextCount = previousCount - count;
+    const stock = { ...this.state.dishes.stock };
+    if (nextCount === 0) delete stock[recipeId];
+    else stock[recipeId] = nextCount;
+    this.update({ ...this.state, dishes: { stock } });
+    eventBus.emitSafely(GameEvents.DISH_STOCK_CHANGED, {
+      recipeId,
+      count: nextCount,
+      delta: -count,
+      total: this.getTotalDishCount(),
+    });
+    return true;
+  }
+
+  addDishToStock(recipeId: RecipeId, count = 1, capacity = getDishStockCapacity()): boolean {
+    if (!this.isKnownRecipe(recipeId) || !this.isValidAmount(count)) return false;
+    if (this.getTotalDishCount() + count > capacity) return false;
+    if (count === 0) return true;
+    const nextCount = (this.state.dishes.stock[recipeId] ?? 0) + count;
+    this.update({
+      ...this.state,
+      dishes: { stock: { ...this.state.dishes.stock, [recipeId]: nextCount } },
+    });
+    eventBus.emitSafely(GameEvents.DISH_STOCK_CHANGED, {
+      recipeId,
+      count: nextCount,
+      delta: count,
+      total: this.getTotalDishCount(),
+    });
+    return true;
+  }
+
+  getDishCount(recipeId: RecipeId): number {
+    return this.state.dishes.stock[recipeId] ?? 0;
+  }
+
+  getTotalDishCount(): number {
+    return Object.values(this.state.dishes.stock).reduce((total, count) => total + (count ?? 0), 0);
+  }
+
+  getDishStock(): Readonly<DishStock> {
+    return this.state.dishes.stock;
+  }
+
   removeCookingJob(id: string): boolean {
     const job = this.state.cooking.jobs.find((candidate) => candidate.id === id);
     if (!job) return false;
@@ -323,6 +415,15 @@ export class GameStore {
     for (const stationObjectId of new Set(previous.cooking.jobs.map((job) => job.stationObjectId))) {
       eventBus.emitSafely(GameEvents.COOKING_JOBS_CHANGED, { stationObjectId });
     }
+    for (const [recipeId, count] of Object.entries(previous.dishes.stock)) {
+      if (count === undefined || count <= 0) continue;
+      eventBus.emitSafely(GameEvents.DISH_STOCK_CHANGED, {
+        recipeId: recipeId as RecipeId,
+        count: 0,
+        delta: -count,
+        total: 0,
+      });
+    }
   }
 
   private update(state: GameState): void {
@@ -345,6 +446,14 @@ export class GameStore {
   private isKnownObject(defId: ObjectDefId): boolean {
     if (Object.hasOwn(OBJECT_CATALOG, defId)) return true;
     const message = `GameStore received unknown object id "${String(defId)}".`;
+    if (import.meta.env.DEV) throw new Error(message);
+    console.warn(message);
+    return false;
+  }
+
+  private isKnownRecipe(recipeId: RecipeId): boolean {
+    if (RECIPE_IDS.includes(recipeId)) return true;
+    const message = `GameStore received unknown recipe id "${String(recipeId)}".`;
     if (import.meta.env.DEV) throw new Error(message);
     console.warn(message);
     return false;
@@ -396,6 +505,7 @@ function cloneState(state: GameState): GameState {
     inventory: { objects: { ...state.inventory.objects } },
     stats: { ...state.stats },
     cooking: { jobs: state.cooking.jobs.map((job) => ({ ...job })) },
+    dishes: { stock: { ...state.dishes.stock } },
   };
 }
 
@@ -415,6 +525,8 @@ function freezeState(state: GameState): GameState {
   for (const job of state.cooking.jobs) Object.freeze(job);
   Object.freeze(state.cooking.jobs);
   Object.freeze(state.cooking);
+  Object.freeze(state.dishes.stock);
+  Object.freeze(state.dishes);
   return Object.freeze(state);
 }
 

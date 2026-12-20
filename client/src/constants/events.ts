@@ -19,6 +19,8 @@ export enum GameEvents {
   COOKING_FINISHED = 'COOKING_FINISHED',
   COOKING_CATCHUP = 'COOKING_CATCHUP',
   COOKING_JOBS_CHANGED = 'COOKING_JOBS_CHANGED',
+  DISH_COLLECTED = 'DISH_COLLECTED',
+  DISH_STOCK_CHANGED = 'DISH_STOCK_CHANGED',
   GRID_OBJECT_PLACED = 'GRID_OBJECT_PLACED',
   GRID_OBJECT_REMOVED = 'GRID_OBJECT_REMOVED',
   GRID_OBJECT_MOVED = 'GRID_OBJECT_MOVED',
@@ -59,6 +61,18 @@ export interface GameEventPayloads {
   };
   [GameEvents.COOKING_CATCHUP]: { count: number; recipeIds: RecipeId[] };
   [GameEvents.COOKING_JOBS_CHANGED]: { stationObjectId: string };
+  [GameEvents.DISH_COLLECTED]: {
+    jobId: string;
+    stationObjectId: string;
+    slotIndex: number;
+    recipeId: RecipeId;
+  };
+  [GameEvents.DISH_STOCK_CHANGED]: {
+    recipeId: RecipeId;
+    count: number;
+    delta: number;
+    total: number;
+  };
   [GameEvents.GRID_OBJECT_PLACED]: {
     id: string;
     object: Readonly<GridObjectInfo>;

@@ -6,8 +6,8 @@ export const STARTING_COINS = 500;
 export const STARTING_GEMS = 5;
 export const STARTING_LEVEL = 1;
 export const STARTING_XP = 0;
-// Incremented for the READY cooking-job status.
-export const SAVE_VERSION = 6;
+// Incremented for READY jobs and the dish stock slice.
+export const SAVE_VERSION = 7;
 
 export const STARTER_OBJECTS: readonly PlacedObjectRecord[] = [
   {
@@ -68,6 +68,7 @@ export function createInitialState(now: number): GameState {
       objectsSold: 0,
     },
     cooking: { jobs: [] },
+    dishes: { stock: {} },
   };
 }
 

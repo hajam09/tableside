@@ -7,6 +7,7 @@ import { MAX_LEVEL } from '../constants/gameConstants';
 import { CookingStatus } from '../types/cooking';
 import { validateGameState } from './stateValidation';
 import { installCookingStoreDevMethod } from '../dev/cookingStoreDebug';
+import { CollectFailure } from '../types/dishes';
 
 describe('GameStore', () => {
   let store: GameStore;
@@ -160,7 +161,7 @@ describe('GameStore', () => {
     expect(fresh.inventory.objects).toEqual({});
     expect(Object.values(fresh.stats).every((count) => count === 0)).toBe(true);
     expect(fresh.meta.lastSavedAt).toBeNull();
-    expect(fresh.meta.saveVersion).toBe(6);
+    expect(fresh.meta.saveVersion).toBe(7);
   });
 
   it('keeps the complete state JSON-serializable and valid', async () => {
@@ -271,9 +272,165 @@ describe('GameStore', () => {
       status: CookingStatus.COOKING,
     });
     store.markCookingJobReady('ready-json');
+    store.addDishToStock('fried_egg', 2, 24);
     const parsed: unknown = JSON.parse(JSON.stringify(store.getState()));
     expect(parsed).toEqual(store.getState());
     expect(validateGameState(parsed).ok).toBe(true);
+  });
+
+  it('collects a READY job atomically and emits one event per changed slice', () => {
+      store.addCookingJob({
+        id: 'collect-once',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: 0,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      });
+      store.markCookingJobReady('collect-once');
+      const statsBefore = { ...store.getState().stats };
+      const order: string[] = [];
+      const collected = vi.fn(() => order.push('collected'));
+      const changed = vi.fn(() => order.push('jobs'));
+      const stockChanged = vi.fn(() => order.push('stock'));
+      eventBus.on(GameEvents.DISH_COLLECTED, collected);
+      eventBus.on(GameEvents.COOKING_JOBS_CHANGED, changed);
+      eventBus.on(GameEvents.DISH_STOCK_CHANGED, stockChanged);
+      collected.mockClear();
+      changed.mockClear();
+      stockChanged.mockClear();
+      order.length = 0;
+
+      expect(store.collectCookingJob('collect-once', 24)).toEqual({
+        success: true,
+        jobId: 'collect-once',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+      });
+      expect(store.getCookingJob('collect-once')).toBeUndefined();
+      expect(store.getDishCount('fried_egg')).toBe(1);
+      expect(store.getTotalDishCount()).toBe(1);
+      expect(store.getState().stats).toEqual(statsBefore);
+      expect(collected).toHaveBeenCalledOnce();
+      expect(changed).toHaveBeenCalledOnce();
+      expect(stockChanged).toHaveBeenCalledOnce();
+      expect(stockChanged).toHaveBeenCalledWith({
+        recipeId: 'fried_egg',
+        count: 1,
+        delta: 1,
+        total: 1,
+      });
+      expect(order).toEqual(['collected', 'jobs', 'stock']);
+
+      eventBus.off(GameEvents.DISH_COLLECTED, collected);
+      eventBus.off(GameEvents.COOKING_JOBS_CHANGED, changed);
+      eventBus.off(GameEvents.DISH_STOCK_CHANGED, stockChanged);
+  });
+
+  it('does not mutate or emit when collection fails or is repeated', () => {
+      store.addCookingJob({
+        id: 'not-ready',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: 0,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      });
+      const dishCollected = vi.fn();
+      const stockChanged = vi.fn();
+      const jobsChanged = vi.fn();
+      eventBus.on(GameEvents.DISH_COLLECTED, dishCollected);
+      eventBus.on(GameEvents.DISH_STOCK_CHANGED, stockChanged);
+      eventBus.on(GameEvents.COOKING_JOBS_CHANGED, jobsChanged);
+      jobsChanged.mockClear();
+      const before = JSON.stringify(store.getState());
+
+      expect(store.collectCookingJob('missing', 24)).toEqual({
+        success: false,
+        reason: CollectFailure.UNKNOWN_JOB,
+        jobId: 'missing',
+      });
+      expect(store.collectCookingJob('not-ready', 24)).toEqual({
+        success: false,
+        reason: CollectFailure.NOT_READY,
+        jobId: 'not-ready',
+      });
+      store.markCookingJobReady('not-ready');
+      store.addDishToStock('fried_egg', 24, 24);
+      const fullBefore = JSON.stringify(store.getState());
+      jobsChanged.mockClear();
+      dishCollected.mockClear();
+      stockChanged.mockClear();
+      expect(store.collectCookingJob('not-ready', 24)).toEqual({
+        success: false,
+        reason: CollectFailure.STOCK_FULL,
+        jobId: 'not-ready',
+      });
+      expect(JSON.stringify(store.getState())).toBe(fullBefore);
+      store.removeDishFromStock('fried_egg', 24);
+      expect(store.collectCookingJob('not-ready', 24).success).toBe(true);
+      const afterSuccess = JSON.stringify(store.getState());
+      expect(store.collectCookingJob('not-ready', 24)).toEqual({
+        success: false,
+        reason: CollectFailure.UNKNOWN_JOB,
+        jobId: 'not-ready',
+      });
+      expect(JSON.stringify(store.getState())).toBe(afterSuccess);
+      expect(dishCollected).toHaveBeenCalledOnce();
+      expect(stockChanged).toHaveBeenCalledTimes(2);
+      expect(jobsChanged).toHaveBeenCalledOnce();
+      expect(before).not.toBe(fullBefore);
+
+      eventBus.off(GameEvents.DISH_COLLECTED, dishCollected);
+      eventBus.off(GameEvents.DISH_STOCK_CHANGED, stockChanged);
+      eventBus.off(GameEvents.COOKING_JOBS_CHANGED, jobsChanged);
+  });
+
+  it('adds and removes dish stock with capacity, validation and zero-key deletion', () => {
+      const changed = vi.fn();
+      eventBus.on(GameEvents.DISH_STOCK_CHANGED, changed);
+      expect(store.addDishToStock('fried_egg', 3, 3)).toBe(true);
+      expect(store.addDishToStock('buttered_toast', 1, 3)).toBe(false);
+      expect(store.getDishStock()).toEqual({ fried_egg: 3 });
+      expect(store.removeDishFromStock('fried_egg', 4)).toBe(false);
+      expect(store.removeDishFromStock('fried_egg', 3)).toBe(true);
+      expect(Object.hasOwn(store.getDishStock(), 'fried_egg')).toBe(false);
+      expect(changed).toHaveBeenCalledTimes(2);
+      expect(() => store.addDishToStock('fried_egg', -1, 24)).toThrow(/non-negative integer/);
+      expect(() => store.removeDishFromStock('fried_egg', Number.NaN)).toThrow(
+        /non-negative integer/,
+      );
+      eventBus.off(GameEvents.DISH_STOCK_CHANGED, changed);
+  });
+
+  it('resets dish stock and emits one stock event per stocked recipe', () => {
+      store.addDishToStock('fried_egg', 2, 24);
+      store.addDishToStock('buttered_toast', 1, 24);
+      const changed = vi.fn();
+      eventBus.on(GameEvents.DISH_STOCK_CHANGED, changed);
+
+      store.reset();
+
+      expect(store.getDishStock()).toEqual({});
+      expect(changed).toHaveBeenCalledTimes(2);
+      expect(changed).toHaveBeenCalledWith({
+        recipeId: 'fried_egg',
+        count: 0,
+        delta: -2,
+        total: 0,
+      });
+      expect(changed).toHaveBeenCalledWith({
+        recipeId: 'buttered_toast',
+        count: 0,
+        delta: -1,
+        total: 0,
+      });
+      eventBus.off(GameEvents.DISH_STOCK_CHANGED, changed);
   });
 
   it('adds and removes placed objects and rejects duplicate ids', () => {

@@ -9,6 +9,8 @@ import { GridModel } from '../grid/GridModel';
 import { RestaurantSystem } from '../restaurant/RestaurantSystem';
 import { CookingStatus, StartCookingFailure } from '../../types/cooking';
 import { CookingSystem } from './CookingSystem';
+import { Direction } from '../../utils/direction';
+import { CollectFailure } from '../../types/dishes';
 
 describe('CookingSystem', () => {
   afterEach(() => {
@@ -429,6 +431,193 @@ describe('CookingSystem', () => {
       eventBus.off(GameEvents.COOKING_FINISHED, finished);
       error.mockRestore();
       console.error = originalError;
+    });
+
+    it('collects a job, frees its burner for the next cooking job, and then allows station removal', () => {
+      const { store, cooking, restaurant } = setup();
+      vi.stubGlobal('crypto', { randomUUID: () => 'replacement-job' });
+      store.addCookingJob({
+        id: 'ready-to-collect',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: 0,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      });
+      store.markCookingJobReady('ready-to-collect');
+
+      expect(cooking.collectJob('ready-to-collect').success).toBe(true);
+      const started = cooking.startCooking('starter-stove', 'fried_egg');
+      expect(started.success && started.job.slotIndex).toBe(0);
+      expect(restaurant.remove('starter-stove')).toEqual({
+        success: false,
+        reason: 'STATION_BUSY',
+      });
+      if (started.success) store.removeCookingJob(started.job.id);
+      expect(restaurant.remove('starter-stove')).toEqual({ success: true });
+
+      cooking.destroy();
+      restaurant.destroy();
+    });
+
+    it('collects station batches oldest-first and leaves excess READY jobs when stock fills', () => {
+      const { store, cooking } = setup();
+      for (const [id, recipeId, startedAt, slotIndex] of [
+        ['later', 'buttered_toast', 2_000, 1],
+        ['earlier', 'fried_egg', 1_000, 0],
+      ] as const) {
+        store.addCookingJob({
+          id,
+          stationObjectId: 'starter-stove',
+          slotIndex,
+          recipeId,
+          startedAt,
+          durationMs: 30_000,
+          ingredientCostPaid: 5,
+          status: CookingStatus.COOKING,
+        });
+        store.markCookingJobReady(id);
+      }
+      const order: string[] = [];
+      const collected = (payload: { jobId: string }): void => {
+        order.push(payload.jobId);
+      };
+      eventBus.on(GameEvents.DISH_COLLECTED, collected);
+
+      const result = cooking.collectAtStation('starter-stove');
+      expect(result.collected.map((dish) => dish.jobId)).toEqual(['earlier', 'later']);
+      expect(order).toEqual(['earlier', 'later']);
+      expect(result.leftOnStove).toBe(0);
+
+      store.addCookingJob({
+        id: 'partial-a',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: 3_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      });
+      store.markCookingJobReady('partial-a');
+      store.addCookingJob({
+        id: 'partial-b',
+        stationObjectId: 'starter-stove',
+        slotIndex: 1,
+        recipeId: 'buttered_toast',
+        startedAt: 4_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 8,
+        status: CookingStatus.COOKING,
+      });
+      store.markCookingJobReady('partial-b');
+      store.addDishToStock('tomato_soup', 21, 24);
+
+      const partial = cooking.collectAtStation('starter-stove');
+      expect(partial.collected.map((dish) => dish.jobId)).toEqual(['partial-a']);
+      expect(partial.leftOnStove).toBe(1);
+      expect(partial.failure).toBe(CollectFailure.STOCK_FULL);
+      expect(store.getCookingJob('partial-b')?.status).toBe(CookingStatus.READY);
+
+      eventBus.off(GameEvents.DISH_COLLECTED, collected);
+      cooking.destroy();
+    });
+
+    it('collects across stations in global ready-time order', () => {
+      const { store, cooking, restaurant } = setup();
+      let id = 0;
+      vi.stubGlobal('crypto', { randomUUID: () => `extra-stove-${++id}` });
+      expect(restaurant.tryPlace('stove_basic', { col: 7, row: 7 }, 0, Direction.SE).success).toBe(
+        true,
+      );
+      store.addCookingJob({
+        id: 'global-late',
+        stationObjectId: 'extra-stove-1',
+        slotIndex: 0,
+        recipeId: 'buttered_toast',
+        startedAt: 2_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 8,
+        status: CookingStatus.COOKING,
+      });
+      store.markCookingJobReady('global-late');
+      store.addCookingJob({
+        id: 'global-early',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: 1_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      });
+      store.markCookingJobReady('global-early');
+
+      expect(cooking.collectAll().collected.map((dish) => dish.jobId)).toEqual([
+        'global-early',
+        'global-late',
+      ]);
+
+      cooking.destroy();
+      restaurant.destroy();
+    });
+
+    it('recomputes the cached ready time after collection and collects a just-finished catch-up dish', () => {
+      const now = 1_000_000;
+      vi.spyOn(Date, 'now').mockReturnValue(now);
+      const { store, cooking } = setup();
+      store.addCookingJob({
+        id: 'ready-to-remove',
+        stationObjectId: 'starter-stove',
+        slotIndex: 0,
+        recipeId: 'fried_egg',
+        startedAt: now - 30_000,
+        durationMs: 30_000,
+        ingredientCostPaid: 5,
+        status: CookingStatus.COOKING,
+      });
+      store.markCookingJobReady('ready-to-remove');
+      store.addCookingJob({
+        id: 'future-cooking',
+        stationObjectId: 'starter-stove',
+        slotIndex: 1,
+        recipeId: 'buttered_toast',
+        startedAt: now,
+        durationMs: 30_000,
+        ingredientCostPaid: 8,
+        status: CookingStatus.COOKING,
+      });
+      expect(cooking.collectJob('ready-to-remove').success).toBe(true);
+      const scan = vi.spyOn(store, 'getAllCookingJobs');
+      cooking.update();
+      expect(scan).not.toHaveBeenCalled();
+
+      store.replaceState({
+        ...store.getState(),
+        cooking: {
+          jobs: [
+            {
+              id: 'catchup-job',
+              stationObjectId: 'starter-stove',
+              slotIndex: 0,
+              recipeId: 'fried_egg',
+              startedAt: now - 60_000,
+              durationMs: 30_000,
+              ingredientCostPaid: 5,
+              status: CookingStatus.COOKING,
+            },
+            {
+              ...store.getCookingJob('future-cooking')!,
+            },
+          ],
+        },
+      });
+      cooking.checkNow();
+      expect(store.getCookingJob('catchup-job')?.status).toBe(CookingStatus.READY);
+      expect(cooking.collectJob('catchup-job').success).toBe(true);
+      cooking.destroy();
     });
   function setup() {
     const store = new GameStore();

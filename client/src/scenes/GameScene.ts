@@ -39,6 +39,8 @@ import { formatDuration } from '../utils/format';
 import { getTimeSinceReady } from '../systems/cooking/cookingRules';
 import { CookingStatus } from '../types/cooking';
 import { installCookingStoreDevMethod } from '../dev/cookingStoreDebug';
+import { getDishStockCapacity } from '../systems/cooking/collectRules';
+import { RECIPE_IDS } from '../data/recipes';
 
 export class GameScene extends BaseScene {
   private gridSystem?: GridSystem;
@@ -169,6 +171,21 @@ export class GameScene extends BaseScene {
       })),
     );
   };
+  private readonly collectAllDishesKey = (): void => {
+    if (!import.meta.env.DEV || gameContext.ui.modalOpen || !this.cookingSystem) return;
+    console.info('[Dishes] Collected all ready dishes:', this.cookingSystem.collectAll());
+  };
+  private readonly removeDishKey = (): void => {
+    if (!import.meta.env.DEV || gameContext.ui.modalOpen) return;
+    const stock = gameContext.store.getDishStock();
+    const recipeId = RECIPE_IDS.find((id) => (stock[id] ?? 0) > 0);
+    if (!recipeId) {
+      console.info('[Dishes] The dish counter is empty.');
+      return;
+    }
+    gameContext.store.removeDishFromStock(recipeId);
+    console.info(`[Dishes] Removed ${getRecipe(recipeId).name} from stock.`);
+  };
   private readonly logLevelUpRecipes = (payload: { level: number; delta: number }): void => {
     if (!import.meta.env.DEV) return;
     const unlocked = getRecipesUnlockedAtLevel(payload.level);
@@ -217,6 +234,8 @@ export class GameScene extends BaseScene {
       this.input.keyboard?.off('keydown-I', this.inventoryKey);
       this.input.keyboard?.off('keydown-N', this.renameRestaurantKey);
       this.input.keyboard?.off('keydown-J', this.cookingJobsKey);
+      this.input.keyboard?.off('keydown-V', this.collectAllDishesKey);
+      this.input.keyboard?.off('keydown-B', this.removeDishKey);
       this.input.keyboard?.off('keydown', this.handleCatalogHotkeys);
       eventBus.off(GameEvents.LEVEL_UP, this.logLevelUpRecipes);
     }
@@ -375,6 +394,14 @@ export class GameScene extends BaseScene {
             return true;
           },
         },
+        dishes: {
+          stock: () => gameContext.store.getDishStock(),
+          add: (recipeId, count) =>
+            gameContext.store.addDishToStock(recipeId, count, getDishStockCapacity()),
+          remove: (recipeId, count) => gameContext.store.removeDishFromStock(recipeId, count),
+          collectAll: () => this.cookingSystem?.collectAll(),
+          capacity: getDishStockCapacity,
+        },
       };
       this.input.keyboard?.on('keydown-C', this.addCoinsKey);
       this.input.keyboard?.on('keydown-X', this.addXpKey);
@@ -384,6 +411,8 @@ export class GameScene extends BaseScene {
       this.input.keyboard?.on('keydown-I', this.inventoryKey);
       this.input.keyboard?.on('keydown-N', this.renameRestaurantKey);
       this.input.keyboard?.on('keydown-J', this.cookingJobsKey);
+      this.input.keyboard?.on('keydown-V', this.collectAllDishesKey);
+      this.input.keyboard?.on('keydown-B', this.removeDishKey);
       this.input.keyboard?.on('keydown', this.handleCatalogHotkeys);
     }
     this.systemManager.initAll();

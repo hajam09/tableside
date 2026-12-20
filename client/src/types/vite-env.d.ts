@@ -8,6 +8,7 @@ import type { LevelProgress } from '../data/progression';
 import type { PlayerStats } from './gameState';
 import type { GameStateValidationResult } from '../systems/stateValidation';
 import type { CookingJob, JobProgress, StartCookingResult } from './cooking';
+import type { CollectBatchResult, DishStock } from './dishes';
 
 declare global {
   interface Window {
@@ -38,6 +39,13 @@ declare global {
         clear: () => void;
         checkNow: () => number;
         finishNow: (jobId: string) => boolean;
+      };
+      dishes: {
+        stock: () => Readonly<DishStock>;
+        add: (recipeId: RecipeId, count: number) => boolean;
+        remove: (recipeId: RecipeId, count: number) => boolean;
+        collectAll: () => CollectBatchResult | undefined;
+        capacity: () => number;
       };
     };
   }

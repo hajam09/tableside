@@ -5,6 +5,7 @@ import { getObjectDef } from '../data/objects';
 import { formatCoins } from '../utils/format';
 import { selectLevelProgress } from '../systems/selectors';
 import { CookingStatus } from '../types/cooking';
+import { getDishStockCapacity } from '../systems/cooking/collectRules';
 
 /** Screen-space development HUD; reads game state and systems through shared context. */
 export class DebugOverlay {
@@ -72,7 +73,7 @@ export class DebugOverlay {
       [
         `Item: ${selectedItem ? `${selectedItem.name} ${selectedCost} unlock ${selectedItem.unlockLevel} ambience ${selectedItem.ambience ?? 0}` : 'none'}  Seats: ${seats ?? 'no table'}`,
         `Station: ${station ? `${station.status} work (${station.workCell.col},${station.workCell.row}) slots ${station.slots}` : 'no station'}`,
-        `Cooking: ${cookingJobs.length} jobs (${readyJobs} ready)${station ? `  Hovered station: ${stationJobs.length}/${station.slots}` : ''}`,
+        `Cooking: ${cookingJobs.length} jobs (${readyJobs} ready) | Dishes: ${gameContext.store.getTotalDishCount()}/${getDishStockCapacity()}${station ? `  Hovered station: ${stationJobs.length}/${station.slots}` : ''}`,
         `Hover: ${hover ? `${hover.col},${hover.row}` : 'none'}  Zoom: ${camera?.getZoom().toFixed(2) ?? '1.00'}`,
         `Camera: ${center ? `${center.x.toFixed(0)},${center.y.toFixed(0)}` : 'n/a'}  Drag: ${camera?.isDragging() ? 'yes' : 'no'}`,
       ].join('\n'),

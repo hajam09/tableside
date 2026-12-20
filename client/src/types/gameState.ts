@@ -3,6 +3,7 @@ import type { Orientation } from './grid';
 import type { Direction } from '../utils/direction';
 import type { GridPosition } from './index';
 import type { CookingJob } from './cooking';
+import type { DishStock } from './dishes';
 
 export interface PlacedObjectRecord {
   id: string;
@@ -47,6 +48,7 @@ export interface GameState {
   };
   stats: PlayerStats;
   cooking: { jobs: CookingJob[] };
+  dishes: { stock: DishStock };
   // Future slice: customers.
 }
 

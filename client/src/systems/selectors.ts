@@ -1,6 +1,10 @@
 import type { ObjectDefId } from '../data/objects';
 import { getLevelProgress } from '../data/progression';
 import type { DeepReadonly, GameState, PlayerStats } from '../types/gameState';
+import type { RecipeId } from '../data/recipes';
+import type { DishStock } from '../types/dishes';
+import { CookingStatus } from '../types/cooking';
+import { getDishStockCapacity, getTotalDishCount } from './cooking/collectRules';
 
 type StateView = Readonly<GameState> | DeepReadonly<GameState>;
 
@@ -34,4 +38,24 @@ export function selectRestaurantName(state: StateView): string {
 
 export function selectStats(state: StateView): Readonly<PlayerStats> {
   return state.stats;
+}
+
+export function selectDishCount(recipeId: RecipeId) {
+  return (state: StateView): number => state.dishes.stock[recipeId] ?? 0;
+}
+
+export function selectTotalDishCount(state: StateView): number {
+  return getTotalDishCount(state.dishes.stock);
+}
+
+export function selectDishStock(state: StateView): Readonly<DishStock> {
+  return state.dishes.stock;
+}
+
+export function selectIsDishStockFull(state: StateView): boolean {
+  return selectTotalDishCount(state) >= getDishStockCapacity();
+}
+
+export function selectReadyJobCount(state: StateView): number {
+  return state.cooking.jobs.filter((job) => job.status === CookingStatus.READY).length;
 }

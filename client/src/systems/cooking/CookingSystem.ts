@@ -5,6 +5,8 @@ import { getRecipe } from '../../data/recipeHelpers';
 import type { RecipeId } from '../../data/recipes';
 import type { CookingJob, JobProgress, StartCookingResult } from '../../types/cooking';
 import { StartCookingFailure } from '../../types/cooking';
+import type { CollectBatchResult, CollectResult } from '../../types/dishes';
+import { CollectFailure } from '../../types/dishes';
 import { timeService, type TimeService } from '../TimeService';
 import { BaseSystem } from '../BaseSystem';
 import { eventBus } from '../EventBus';
@@ -18,6 +20,12 @@ import {
   getJobsToFinish,
   getNextReadyAt,
 } from './cookingRules';
+import {
+  canCollect,
+  getDishStockCapacity,
+  getReadyJobs,
+  planCollectAll,
+} from './collectRules';
 
 /** Orchestrates cooking starts while keeping job progress derived from wall-clock timestamps. */
 export class CookingSystem extends BaseSystem {
@@ -118,6 +126,31 @@ export class CookingSystem extends BaseSystem {
     return job ? getJobProgress(job, this.time.now()) : null;
   }
 
+  collectJob(jobId: string): CollectResult {
+    const job = this.store.getCookingJob(jobId);
+    const decision = canCollect(job, this.store.getDishStock(), getDishStockCapacity());
+    if (!decision.ok) return { success: false, jobId, reason: decision.reason };
+    const result = this.store.collectCookingJob(jobId, getDishStockCapacity());
+    this.recomputeNextReadyAt();
+    return result;
+  }
+
+  getReadyJobsForStation(stationObjectId: string): CookingJob[] {
+    return getReadyJobs(this.store.getCookingJobsForStation(stationObjectId));
+  }
+
+  getReadyJobCount(): number {
+    return getReadyJobs(this.store.getAllCookingJobs()).length;
+  }
+
+  collectAtStation(stationObjectId: string): CollectBatchResult {
+    return this.collectJobs(getReadyJobs(this.store.getCookingJobsForStation(stationObjectId)));
+  }
+
+  collectAll(): CollectBatchResult {
+    return this.collectJobs(getReadyJobs(this.store.getAllCookingJobs()));
+  }
+
   checkNow(): number {
     return this.processFinishedJobs();
   }
@@ -196,5 +229,34 @@ export class CookingSystem extends BaseSystem {
 
   private recomputeNextReadyAt(): void {
     this.nextReadyAt = getNextReadyAt(this.store.getAllCookingJobs());
+  }
+
+  private collectJobs(readyJobs: ReadonlyArray<CookingJob>): CollectBatchResult {
+    const plan = planCollectAll(
+      readyJobs,
+      this.store.getDishStock(),
+      getDishStockCapacity(),
+    );
+    const collected: CollectBatchResult['collected'] = [];
+    let failure = plan.failure;
+
+    for (let index = 0; index < plan.toCollect.length; index += 1) {
+      const job = plan.toCollect[index];
+      const result = this.collectJob(job.id);
+      if (!result.success) {
+        failure = result.reason;
+        break;
+      }
+      collected.push(result);
+    }
+
+    this.recomputeNextReadyAt();
+    return {
+      collected,
+      leftOnStove: readyJobs.length - collected.length,
+      failure:
+        failure ??
+        (readyJobs.length > collected.length ? CollectFailure.STOCK_FULL : null),
+    };
   }
 }

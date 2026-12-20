@@ -20,6 +20,8 @@ interface IndicatorView {
   check: Phaser.GameObjects.Text;
   jobId: string | null;
   ready: boolean;
+  collecting: boolean;
+  originY: number;
 }
 
 /** Reuses world-space job indicators and derives progress from the cooking system each frame. */
@@ -28,6 +30,34 @@ export class CookingIndicatorSystem extends BaseSystem {
 
   private readonly handleJobsChanged = (): void => this.rebuildFromState();
   private readonly handleStationsChanged = (): void => this.rebuildFromState();
+  private lastCollectAt = Number.NEGATIVE_INFINITY;
+  private collectedAnimationCount = 0;
+  private readonly handleDishCollected = (payload: { jobId: string }): void => {
+    const indicator = this.pool.find((entry) => entry.jobId === payload.jobId);
+    if (!indicator) return;
+    const now = this.scene.time.now;
+    if (now - this.lastCollectAt > 500) this.collectedAnimationCount = 0;
+    this.lastCollectAt = now;
+    this.stopBob(indicator);
+    indicator.jobId = null;
+    indicator.collecting = true;
+    if (this.collectedAnimationCount >= 6) {
+      this.releaseCollectedIndicator(indicator);
+      return;
+    }
+    const delay = this.collectedAnimationCount * 60;
+    this.collectedAnimationCount += 1;
+    indicator.originY = indicator.container.y;
+    this.scene.tweens.add({
+      targets: indicator.container,
+      y: indicator.originY - 40,
+      alpha: 0,
+      delay,
+      duration: 350,
+      ease: 'Sine.easeIn',
+      onComplete: () => this.releaseCollectedIndicator(indicator),
+    });
+  };
   private readonly handleFinished = (payload: { jobId: string; wasOffline: boolean }): void => {
     if (payload.wasOffline) return;
     const indicator = this.pool.find((entry) => entry.jobId === payload.jobId);
@@ -57,6 +87,7 @@ export class CookingIndicatorSystem extends BaseSystem {
     eventBus.on(GameEvents.COOKING_JOBS_CHANGED, this.handleJobsChanged);
     eventBus.on(GameEvents.STATIONS_CHANGED, this.handleStationsChanged);
     eventBus.on(GameEvents.COOKING_FINISHED, this.handleFinished);
+    eventBus.on(GameEvents.DISH_COLLECTED, this.handleDishCollected);
     this.rebuildFromState();
   }
 
@@ -98,8 +129,13 @@ export class CookingIndicatorSystem extends BaseSystem {
       grouped.set(job.stationObjectId, stationJobs);
     }
 
-    while (this.pool.length < jobs.length) this.pool.push(this.createIndicator());
-    this.pool.forEach((indicator, index) => {
+    const availableIndicators = this.pool.filter((indicator) => !indicator.collecting);
+    while (availableIndicators.length < jobs.length) {
+      const indicator = this.createIndicator();
+      this.pool.push(indicator);
+      availableIndicators.push(indicator);
+    }
+    availableIndicators.forEach((indicator, index) => {
       const job = jobs[index];
       if (!job) {
         indicator.jobId = null;
@@ -130,7 +166,9 @@ export class CookingIndicatorSystem extends BaseSystem {
       indicator.container
         .setPosition(base.x + horizontalOffset, base.y - 112)
         .setDepth(getIsoDepth(front, DepthLayer.EFFECT))
+        .setAlpha(1)
         .setVisible(true);
+      indicator.originY = indicator.container.y;
       indicator.icon.setTexture(getRecipe(job.recipeId).iconKey);
       const isReady = job.status === CookingStatus.READY;
       if (isReady && !indicator.ready) this.startBob(indicator);
@@ -146,9 +184,11 @@ export class CookingIndicatorSystem extends BaseSystem {
     eventBus.off(GameEvents.COOKING_JOBS_CHANGED, this.handleJobsChanged);
     eventBus.off(GameEvents.STATIONS_CHANGED, this.handleStationsChanged);
     eventBus.off(GameEvents.COOKING_FINISHED, this.handleFinished);
+    eventBus.off(GameEvents.DISH_COLLECTED, this.handleDishCollected);
     for (const indicator of this.pool) {
       this.stopBob(indicator);
       this.scene.tweens.killTweensOf(indicator.container);
+      this.scene.tweens.killTweensOf(indicator.icon);
       indicator.container.destroy(true);
     }
     this.pool.length = 0;
@@ -167,7 +207,17 @@ export class CookingIndicatorSystem extends BaseSystem {
       .setVisible(false);
     badge.setVisible(false);
     check.setVisible(false);
-    return { container, icon, bar, badge, check, jobId: null, ready: false };
+    return {
+      container,
+      icon,
+      bar,
+      badge,
+      check,
+      jobId: null,
+      ready: false,
+      collecting: false,
+      originY: 0,
+    };
   }
 
   private startBob(indicator: IndicatorView): void {
@@ -187,5 +237,12 @@ export class CookingIndicatorSystem extends BaseSystem {
     this.scene.tweens.killTweensOf(indicator.icon);
     indicator.icon.y = 0;
     indicator.ready = false;
+  }
+
+  private releaseCollectedIndicator(indicator: IndicatorView): void {
+    this.scene.tweens.killTweensOf(indicator.container);
+    indicator.container.setPosition(indicator.container.x, indicator.originY);
+    indicator.container.setAlpha(1).setVisible(false);
+    indicator.collecting = false;
   }
 }

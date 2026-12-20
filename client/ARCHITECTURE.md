@@ -98,7 +98,8 @@ Placeable/shop items extend the same `ObjectDefinition` catalog in `data/objects
 
 `GameState.cooking.jobs` stores plain `CookingJob` records: job/station ids, burner slot,
 recipe id, start timestamp, duration snapshot, ingredient cost paid, and status. The lifecycle is
-`COOKING -> READY` here, collection in RG-14, and `BURNT` in RG-15. Timers never store countdowns
+`COOKING -> READY -> collected` here; `BURNT` and its separate clear action follow in RG-15.
+Timers never store countdowns
 or a ready timestamp: ready time is derived as `startedAt + durationMs`. Progress and time since
 ready derive from `TimeService.now()`, so tab hiding, pausing, and game-speed changes do not alter
 elapsed wall-clock time. Recipe duration and ingredient cost are snapshotted when a job starts.
@@ -119,3 +120,12 @@ the wall-clock timestamp remains exact and the resume catch-up pass detects ever
 Individual `COOKING_FINISHED` events precede a single `COOKING_CATCHUP` event for offline finishes.
 READY jobs continue occupying their burners until RG-14 adds collection. `GameContext.ui.modalOpen`
 blocks world, placement, and camera input while the picker is open.
+
+Collected dishes move atomically from a READY stove job into `GameState.dishes.stock`, which stores
+positive per-recipe counts rather than individual dish records. The stock has a capacity exposed
+through `getDishStockCapacity()` so future upgrades can raise it. Collection removes the job and
+increments stock in one state update; a full counter leaves the dish READY on its stove slot.
+Collection emits `DISH_COLLECTED`, `COOKING_JOBS_CHANGED`, then `DISH_STOCK_CHANGED`, all after
+the update. The temporary station click handler collects READY dishes first (oldest first), then
+opens the recipe panel on a later click; the panel also has explicit collect actions. RG-20 will
+consume stock when serving customers.

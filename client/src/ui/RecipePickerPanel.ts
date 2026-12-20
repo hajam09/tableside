@@ -11,6 +11,9 @@ import { CookingStatus } from '../types/cooking';
 import { formatCoins, formatDuration } from '../utils/format';
 import { getTimeSinceReady } from '../systems/cooking/cookingRules';
 import { timeService } from '../systems/TimeService';
+import { getDishStockCapacity } from '../systems/cooking/collectRules';
+import { describeCollectFailure, formatCollectSummary } from '../systems/cooking/collectRules';
+import { CollectFailure } from '../types/dishes';
 import { selectCanAfford, selectLevel } from '../systems/selectors';
 import { gameContext } from '../systems/GameContext';
 import { eventBus } from '../systems/EventBus';
@@ -31,6 +34,8 @@ interface CookingLine {
   icon: Phaser.GameObjects.Image;
   name: Phaser.GameObjects.Text;
   text: Phaser.GameObjects.Text;
+  collectButton: Phaser.GameObjects.Image;
+  collectLabel: Phaser.GameObjects.Text;
   jobId: string;
 }
 
@@ -40,6 +45,8 @@ export class RecipePickerPanel {
   private root?: Phaser.GameObjects.Container;
   private title?: Phaser.GameObjects.Text;
   private slotNote?: Phaser.GameObjects.Text;
+  private collectAllButton?: Phaser.GameObjects.Image;
+  private collectAllLabel?: Phaser.GameObjects.Text;
   private cookingHeading?: Phaser.GameObjects.Text;
   private readonly rows: RecipeRow[] = [];
   private readonly cookingLines: CookingLine[] = [];
@@ -93,6 +100,15 @@ export class RecipePickerPanel {
       .text(-320, -320, '', { fontFamily: 'Arial', fontSize: '22px', color: '#ffffff' })
       .setOrigin(0, 0.5);
     this.root.add(this.title);
+    this.collectAllButton = this.scene.add
+      .image(205, -320, ImageKeys.BUTTON)
+      .setDisplaySize(150, 28)
+      .setInteractive({ useHandCursor: true });
+    this.collectAllLabel = this.scene.add
+      .text(205, -320, '', { fontFamily: 'Arial', fontSize: '12px', color: '#ffffff' })
+      .setOrigin(0.5);
+    this.collectAllButton.on('pointerdown', () => this.collectAllAtStation());
+    this.root.add([this.collectAllButton, this.collectAllLabel]);
     const closeButton = this.scene.add
       .text(322, -320, 'X', { fontFamily: 'Arial', fontSize: '20px', color: '#ffffff' })
       .setOrigin(0.5)
@@ -226,8 +242,15 @@ export class RecipePickerPanel {
     const record = gameContext.store.getPlacedObject(stationId);
     this.title?.setText(record ? getObjectDef(record.defId).name : 'Stove');
     this.slotNote?.setText(
-      `Slots in use: ${jobs.length}/${station.slots}${freeSlots === 0 ? ' — No free burner' : ''}`,
+      `Slots in use: ${jobs.length}/${station.slots}${freeSlots === 0 ? ' — No free burner' : ''}  |  Dish counter: ${gameContext.store.getTotalDishCount()}/${getDishStockCapacity()}`,
     );
+    const readyJobs = gameContext.cookingSystem?.getReadyJobsForStation(stationId) ?? [];
+    const stockFull = gameContext.store.getTotalDishCount() >= getDishStockCapacity();
+    this.collectAllButton?.setVisible(readyJobs.length > 0);
+    this.collectAllLabel?.setVisible(readyJobs.length > 0);
+    this.collectAllButton?.setAlpha(stockFull ? 0.55 : 1);
+    if (this.collectAllButton?.input) this.collectAllButton.input.enabled = !stockFull;
+    this.collectAllLabel?.setText(`Collect all (${readyJobs.length})`);
     for (const row of this.rows) {
       let label: string;
       let color = '#ffffff';
@@ -264,7 +287,10 @@ export class RecipePickerPanel {
     }
 
     this.cookingLines.forEach((line) => {
-      this.root?.remove([line.icon, line.name, line.text], true);
+      this.root?.remove(
+        [line.icon, line.name, line.text, line.collectButton, line.collectLabel],
+        true,
+      );
     });
     this.cookingLines.length = 0;
     jobs.forEach((job, index) => {
@@ -281,9 +307,30 @@ export class RecipePickerPanel {
       const text = this.scene.add
         .text(60, y, '', { fontFamily: 'Arial', fontSize: '13px', color: '#ffffff' })
         .setOrigin(0, 0.5);
-      this.root?.add([icon, name, text]);
-      this.cookingLines.push({ icon, name, text, jobId: job.id });
+      const collectButton = this.scene.add
+        .image(270, y, ImageKeys.BUTTON)
+        .setDisplaySize(112, 24)
+        .setInteractive({ useHandCursor: true });
+      const collectLabel = this.scene.add
+        .text(270, y, 'Collect', {
+          fontFamily: 'Arial',
+          fontSize: '12px',
+          color: '#ffffff',
+        })
+        .setOrigin(0.5);
+      collectButton.on('pointerdown', () => this.collectJob(job.id));
+      this.root?.add([icon, name, text, collectButton, collectLabel]);
+      this.cookingLines.push({ icon, name, text, collectButton, collectLabel, jobId: job.id });
     });
+    for (const line of this.cookingLines) {
+      const job = gameContext.store.getCookingJob(line.jobId);
+      const canCollect = job?.status === CookingStatus.READY;
+      line.collectButton.setVisible(canCollect);
+      line.collectLabel.setVisible(canCollect);
+      line.collectButton.setAlpha(stockFull ? 0.55 : 1);
+      line.collectLabel.setText(stockFull ? 'Counter full' : 'Collect');
+      if (line.collectButton.input) line.collectButton.input.enabled = canCollect && !stockFull;
+    }
     this.update();
   }
 
@@ -308,6 +355,42 @@ export class RecipePickerPanel {
     }
   }
 
+  private collectJob(jobId: string): void {
+    const result = gameContext.cookingSystem?.collectJob(jobId);
+    if (!result) return;
+    if (!result.success) {
+      if (result.reason !== CollectFailure.UNKNOWN_JOB) {
+        eventBus.emit(GameEvents.TOAST_REQUESTED, {
+          text: describeCollectFailure(result.reason),
+          durationMs: 2_000,
+        });
+      }
+      return;
+    }
+    eventBus.emit(GameEvents.TOAST_REQUESTED, {
+      text: formatCollectSummary([result.recipeId]),
+      durationMs: 2_000,
+    });
+  }
+
+  private collectAllAtStation(): void {
+    if (!this.stationObjectId) return;
+    const result = gameContext.cookingSystem?.collectAtStation(this.stationObjectId);
+    if (!result) return;
+    if (result.collected.length > 0) {
+      const text =
+        result.leftOnStove > 0
+          ? `Collected ${result.collected.length}, counter is full`
+          : formatCollectSummary(result.collected.map((dish) => dish.recipeId));
+      eventBus.emit(GameEvents.TOAST_REQUESTED, { text, durationMs: 2_000 });
+    } else if (result.failure) {
+      eventBus.emit(GameEvents.TOAST_REQUESTED, {
+        text: describeCollectFailure(result.failure),
+        durationMs: 2_000,
+      });
+    }
+  }
+
   private closeView(): void {
     this.unsubscribeStore?.();
     this.unsubscribeStore = null;
@@ -319,6 +402,8 @@ export class RecipePickerPanel {
     this.backdrop = undefined;
     this.title = undefined;
     this.slotNote = undefined;
+    this.collectAllButton = undefined;
+    this.collectAllLabel = undefined;
     this.cookingHeading = undefined;
   }
 }
