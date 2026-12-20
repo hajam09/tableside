@@ -3,6 +3,7 @@ import { DepthLayer } from '../constants/depth';
 import { gameContext } from '../systems/GameContext';
 import { getObjectDef } from '../data/objects';
 import { formatCoins } from '../utils/format';
+import { selectLevelProgress } from '../systems/selectors';
 
 /** Screen-space development HUD; reads game state and systems through shared context. */
 export class DebugOverlay {
@@ -26,13 +27,15 @@ export class DebugOverlay {
       .text(12, 34, '', style)
       .setScrollFactor(0)
       .setDepth(DepthLayer.UI);
-    this.unsubscribeStore = gameContext.store.subscribe((state) => state.player, () => this.update(0));
+    this.unsubscribeStore = gameContext.store.subscribe((state) => state, () => this.update(0));
     this.update(0);
   }
 
   update(delta: number): void {
     if (delta > 0) this.currentFps = 1000 / delta;
-    const { coins, xp, level } = gameContext.store.getState().player;
+    const state = gameContext.store.getState();
+    const { coins, gems, level } = state.player;
+    const progress = selectLevelProgress(state);
     const camera = gameContext.cameraController;
     const center = camera?.getCenter();
     const hover = gameContext.gridSystem?.getHoveredCell();
@@ -46,13 +49,22 @@ export class DebugOverlay {
       : undefined;
     const tool = gameContext.placementController?.getCurrentTool() ?? 'none';
     const selectedItem = tool === 'none' ? undefined : getObjectDef(tool);
+    const inventoryTotal = Object.values(state.inventory.objects).reduce(
+      (total, count) => total + (count ?? 0),
+      0,
+    );
+    const selectedInventoryCount =
+      selectedItem && tool !== 'none' ? (state.inventory.objects[tool] ?? 0) : 0;
+    const selectedCost = selectedInventoryCount > 0
+      ? `cost 0 (inventory ${selectedInventoryCount})`
+      : `cost ${formatCoins(selectedItem?.cost ?? 0)}`;
 
     this.statsText.setText(
-      `Coins: ${coins}  XP: ${xp}  Level: ${level}  FPS: ${this.currentFps.toFixed(0)}`,
+      `${state.profile.restaurantName}  Coins: ${coins}  Gems: ${gems}  XP: ${progress.xpIntoLevel} / ${progress.xpNeeded} (${Math.round(progress.ratio * 100)}%)  Level: ${level}  Inventory: ${inventoryTotal}  FPS: ${this.currentFps.toFixed(0)}`,
     );
     this.statusText.setText(
       [
-        `Item: ${selectedItem ? `${selectedItem.name} cost ${formatCoins(selectedItem.cost)} unlock ${selectedItem.unlockLevel} ambience ${selectedItem.ambience ?? 0}` : 'none'}  Seats: ${seats ?? 'no table'}`,
+        `Item: ${selectedItem ? `${selectedItem.name} ${selectedCost} unlock ${selectedItem.unlockLevel} ambience ${selectedItem.ambience ?? 0}` : 'none'}  Seats: ${seats ?? 'no table'}`,
         `Station: ${station ? `${station.status} work (${station.workCell.col},${station.workCell.row}) slots ${station.slots}` : 'no station'}`,
         `Hover: ${hover ? `${hover.col},${hover.row}` : 'none'}  Zoom: ${camera?.getZoom().toFixed(2) ?? '1.00'}`,
         `Camera: ${center ? `${center.x.toFixed(0)},${center.y.toFixed(0)}` : 'n/a'}  Drag: ${camera?.isDragging() ? 'yes' : 'no'}`,

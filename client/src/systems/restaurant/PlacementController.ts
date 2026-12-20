@@ -19,6 +19,7 @@ import { StationStatus } from './StationModel';
 import { eventBus } from '../EventBus';
 import { GameEvents } from '../../constants/events';
 import type { CameraController } from '../camera/CameraController';
+import { selectCanAfford, selectLevel } from '../selectors';
 
 type PlacementMode = { kind: 'IDLE' } | { kind: 'PLACING'; defId: ObjectDefId };
 
@@ -104,8 +105,11 @@ export class PlacementController extends BaseSystem {
     }
 
     const definition = getObjectDef(this.mode.defId);
-    const canAfford = this.store.getState().player.coins >= definition.cost;
-    const hasLevel = this.store.getState().player.level >= definition.unlockLevel;
+    const inventoryCount = this.store.getInventoryCount(this.mode.defId);
+    const hasInventoryItem = inventoryCount > 0;
+    const state = this.store.getState();
+    const canAfford = hasInventoryItem || selectCanAfford(state, definition.cost);
+    const hasLevel = selectLevel(state) >= definition.unlockLevel;
     this.gridSystem.renderer.showPreview(
       position,
       definition.footprint,
@@ -192,6 +196,9 @@ export class PlacementController extends BaseSystem {
       definition.category === ObjectCategory.CHAIR || definition.station
         ? this.facing
         : undefined,
+      {
+        source: this.store.getInventoryCount(this.mode.defId) > 0 ? 'inventory' : 'purchase',
+      },
     );
     if (!result.success) {
       this.showFailure(result);
@@ -243,6 +250,8 @@ export class PlacementController extends BaseSystem {
         ? 'Not enough coins'
         : result.reason === 'LEVEL_TOO_LOW'
           ? 'Level too low'
+          : result.reason === 'NOT_IN_INVENTORY'
+            ? 'Item is not in inventory'
           : `Cannot place here: ${result.reason.toLowerCase().replaceAll('_', ' ')}`;
     this.showMessage(message);
   }

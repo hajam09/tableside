@@ -6,8 +6,8 @@ export const STARTING_COINS = 500;
 export const STARTING_GEMS = 5;
 export const STARTING_LEVEL = 1;
 export const STARTING_XP = 0;
-// Incremented because stove records and their required facing add station data.
-export const SAVE_VERSION = 3;
+// Incremented for profile, inventory, and player-stat state.
+export const SAVE_VERSION = 4;
 
 export const STARTER_OBJECTS: readonly PlacedObjectRecord[] = [
   {
@@ -42,6 +42,7 @@ export const STARTER_OBJECTS: readonly PlacedObjectRecord[] = [
 
 export function createInitialState(now: number): GameState {
   return {
+    profile: { restaurantName: 'My Restaurant' },
     player: {
       coins: STARTING_COINS,
       gems: STARTING_GEMS,
@@ -54,6 +55,18 @@ export function createInitialState(now: number): GameState {
       saveVersion: SAVE_VERSION,
     },
     restaurant: { objects: STARTER_OBJECTS.map(clonePlacedObject) },
+    inventory: { objects: {} },
+    stats: {
+      totalCoinsEarned: 0,
+      totalCoinsSpent: 0,
+      totalXpEarned: 0,
+      dishesCooked: 0,
+      dishesServed: 0,
+      customersServed: 0,
+      customersLost: 0,
+      objectsPlaced: 0,
+      objectsSold: 0,
+    },
   };
 }
 

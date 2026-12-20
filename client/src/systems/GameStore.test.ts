@@ -3,6 +3,7 @@ import { GameEvents } from '../constants/events';
 import { eventBus } from './EventBus';
 import { GameStore } from './GameStore';
 import { Direction } from '../utils/direction';
+import { MAX_LEVEL } from '../constants/gameConstants';
 
 describe('GameStore', () => {
   let store: GameStore;
@@ -46,6 +47,7 @@ describe('GameStore', () => {
     expect(() => store.addCoins(-1)).toThrow(/non-negative integer/);
     expect(() => store.addXp(Number.NaN)).toThrow(/non-negative integer/);
     expect(() => store.addGems(1.5)).toThrow(/non-negative integer/);
+    expect(() => store.incrementStat('dishesServed', -1)).toThrow(/non-negative integer/);
     expect(store.getState().player.coins).toBe(500);
   });
 
@@ -61,6 +63,108 @@ describe('GameStore', () => {
     expect(store.getState().player).toMatchObject({ level: 4, xp: 0 });
     expect(levelEvents).toEqual([{ level: 4, delta: 3 }]);
     eventBus.off(GameEvents.LEVEL_UP, listener);
+  });
+
+  it('carries XP remainder and stops at MAX_LEVEL while recording the total', () => {
+    store.addXp(101);
+    expect(store.getState().player).toMatchObject({ level: 2, xp: 1 });
+    store.replaceState({
+      ...store.getState(),
+      player: { ...store.getState().player, level: MAX_LEVEL - 1, xp: 0 },
+    });
+
+    const levelUp = vi.fn();
+    eventBus.on(GameEvents.LEVEL_UP, levelUp);
+    store.addXp(10_000_000);
+    expect(store.getState().player).toMatchObject({ level: MAX_LEVEL, xp: 0 });
+    expect(store.getState().stats.totalXpEarned).toBe(10_000_101);
+    expect(levelUp).toHaveBeenCalledOnce();
+    store.addXp(100);
+    expect(store.getState().player).toMatchObject({ level: MAX_LEVEL, xp: 0 });
+    expect(store.getState().stats.totalXpEarned).toBe(10_000_201);
+    expect(levelUp).toHaveBeenCalledOnce();
+    eventBus.off(GameEvents.LEVEL_UP, levelUp);
+  });
+
+  it('adds and removes inventory items, emits one event per action, and deletes zero counts', () => {
+    const changes: Array<{ defId: string; count: number; delta: number }> = [];
+    const listener = (payload: { defId: string; count: number; delta: number }): void => {
+      changes.push(payload);
+    };
+    eventBus.on(GameEvents.INVENTORY_CHANGED, listener);
+
+    store.addInventoryObject('chair_basic', 2);
+    expect(store.getInventoryCount('chair_basic')).toBe(2);
+    expect(store.removeInventoryObject('chair_basic')).toBe(true);
+    expect(store.getInventoryCount('chair_basic')).toBe(1);
+    expect(store.removeInventoryObject('chair_basic')).toBe(true);
+    expect(Object.hasOwn(store.getState().inventory.objects, 'chair_basic')).toBe(false);
+    const before = store.getState();
+    expect(store.removeInventoryObject('chair_basic')).toBe(false);
+    expect(store.getState()).toBe(before);
+    expect(changes).toEqual([
+      { defId: 'chair_basic', count: 2, delta: 2 },
+      { defId: 'chair_basic', count: 1, delta: -1 },
+      { defId: 'chair_basic', count: 0, delta: -1 },
+    ]);
+
+    eventBus.off(GameEvents.INVENTORY_CHANGED, listener);
+    expect(() => store.addInventoryObject('table_small', -1)).toThrow(/non-negative integer/);
+    expect(() => store.removeInventoryObject('table_small', 1.5)).toThrow(
+      /non-negative integer/,
+    );
+  });
+
+  it('normalizes restaurant names and only emits for valid input', () => {
+    const listener = vi.fn();
+    eventBus.on(GameEvents.PROFILE_CHANGED, listener);
+    expect(store.setRestaurantName('  The   Cozy   Spoon  ')).toBe(true);
+    expect(store.getState().profile.restaurantName).toBe('The Cozy Spoon');
+    expect(listener).toHaveBeenCalledOnce();
+    expect(listener).toHaveBeenCalledWith({ restaurantName: 'The Cozy Spoon' });
+
+    expect(store.setRestaurantName('   ')).toBe(false);
+    expect(store.setRestaurantName('x'.repeat(25))).toBe(false);
+    expect(store.setRestaurantName(12 as unknown as string)).toBe(false);
+    expect(listener).toHaveBeenCalledOnce();
+    eventBus.off(GameEvents.PROFILE_CHANGED, listener);
+  });
+
+  it('tracks earned and spent totals only when the corresponding action succeeds', () => {
+    store.addCoins(25);
+    expect(store.spendCoins(100)).toBe(true);
+    expect(store.spendCoins(100_000)).toBe(false);
+    store.addXp(10);
+    expect(store.getState().stats).toMatchObject({
+      totalCoinsEarned: 25,
+      totalCoinsSpent: 100,
+      totalXpEarned: 10,
+    });
+  });
+
+  it('resets profile, player, restaurant, inventory and stats to fresh defaults', () => {
+    store.addInventoryObject('table_small', 3);
+    store.setRestaurantName('A Different Place');
+    store.addCoins(10);
+    store.addXp(50);
+    store.incrementStat('dishesServed', 4);
+    store.reset();
+
+    const fresh = store.getState();
+    expect(fresh.profile.restaurantName).toBe('My Restaurant');
+    expect(fresh.player).toEqual({ coins: 500, gems: 5, xp: 0, level: 1 });
+    expect(fresh.restaurant.objects).toHaveLength(4);
+    expect(fresh.inventory.objects).toEqual({});
+    expect(Object.values(fresh.stats).every((count) => count === 0)).toBe(true);
+    expect(fresh.meta.lastSavedAt).toBeNull();
+    expect(fresh.meta.saveVersion).toBe(4);
+  });
+
+  it('keeps the complete state JSON-serializable and valid', async () => {
+    const { validateGameState } = await import('./stateValidation');
+    const parsed = JSON.parse(JSON.stringify(store.getState())) as unknown;
+    expect(parsed).toEqual(store.getState());
+    expect(validateGameState(parsed).ok).toBe(true);
   });
 
   it('adds and removes placed objects and rejects duplicate ids', () => {

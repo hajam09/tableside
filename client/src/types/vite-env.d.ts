@@ -4,6 +4,9 @@ import type { TimeService } from '../systems/TimeService';
 import type { RecipeDefinition } from './recipes';
 import type { RecipeId } from '../data/recipes';
 import type { ObjectDefinition, ObjectDefId } from '../data/objects';
+import type { LevelProgress } from '../data/progression';
+import type { PlayerStats } from './gameState';
+import type { GameStateValidationResult } from '../systems/stateValidation';
 
 declare global {
   interface Window {
@@ -20,6 +23,12 @@ declare global {
         all: ReadonlyArray<ObjectDefinition>;
         get: (id: ObjectDefId) => ObjectDefinition;
         print: () => void;
+      };
+      player: {
+        readonly stats: Readonly<PlayerStats>;
+        readonly progress: LevelProgress;
+        readonly inventory: Readonly<Partial<Record<ObjectDefId, number>>>;
+        validate: () => GameStateValidationResult;
       };
     };
   }

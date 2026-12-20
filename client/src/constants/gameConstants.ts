@@ -4,6 +4,7 @@ export const TILE_WIDTH = 128;
 export const TILE_HEIGHT = 64;
 export const GRID_COLS = 12;
 export const GRID_ROWS = 12;
+export const MAX_LEVEL = 50;
 export const GAME_WIDTH = (GRID_COLS + GRID_ROWS - 2) * (TILE_WIDTH / 2) + TILE_WIDTH;
 export const GAME_HEIGHT = (GRID_COLS + GRID_ROWS - 2) * (TILE_HEIGHT / 2) + TILE_HEIGHT;
 // Center offsets are half the projected grid span; the half-tile margins include diamond edges.

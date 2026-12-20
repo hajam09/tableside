@@ -40,6 +40,20 @@ To add a system, extend `BaseSystem`, implement `init`, `update(delta)`, and `de
 
 To add a store action, add a typed method to `GameStore` that validates its input, replaces the changed state immutably, and notifies subscribers. Emit the corresponding `GameEvents` event through `eventBus` after state is updated, and add its payload type to `GameEventPayloads`. Scenes render store state and forward lifecycle/input events only; they never modify game state themselves.
 
+The state shape is `profile` (restaurant name), `player` (coins, gems, XP and level), `meta`,
+`restaurant.objects` (placed objects), `inventory.objects` (owned but unplaced item counts), and
+`stats` (earned/spent and lifetime activity counters); cooking and customers are future slices.
+State must remain plain JSON data: no class instances, maps or dates. Placed objects and inventory
+are distinct—the inventory contains only unplaced objects. All counters are non-negative integers.
+`player.xp` is the XP earned into the current level, and `xpForLevel(level)` is the amount needed
+to advance to the next level; excess XP carries over. At `MAX_LEVEL`, XP remains zero.
+
+Coin gains/spending and XP gains update their matching lifetime stats in the same store action;
+object-sale refunds count as coin earnings. Other activity counters use `incrementStat`. When
+adding a store action, implement input validation and immutable state replacement, add any event
+and payload needed by listeners, expose a pure selector when useful, and add tests for success,
+failure, events, and JSON round-tripping.
+
 ## Grid system
 
 `GridModel` is the pure source of truth for cell state and object occupancy; `GridRenderer` only renders that model and handles visual previews. The model stores cells as `cells[row][col]`, with positions expressed as `{ col, row }`. A footprint origin is its smallest col and row; it extends toward increasing col and row. Orientation `1` rotates 90 degrees by swapping footprint cols and rows. `getFrontCell` selects the covered cell with the greatest `col + row` for depth sorting.

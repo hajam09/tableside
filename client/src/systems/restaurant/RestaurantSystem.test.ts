@@ -71,6 +71,31 @@ describe('RestaurantSystem', () => {
     system.destroy();
   });
 
+  it('places from inventory without charging coins and refuses missing inventory atomically', () => {
+    const { store, grid, system } = setup();
+    vi.stubGlobal('crypto', { randomUUID: () => 'inventory-table' });
+    const coinsBefore = store.getState().player.coins;
+    const objectCountBefore = store.getState().restaurant.objects.length;
+    const gridCountBefore = grid.getAllObjects().length;
+
+    expect(
+      system.tryPlace('table_small', { col: 3, row: 3 }, 0, undefined, { source: 'inventory' }),
+    ).toEqual({ success: false, reason: 'NOT_IN_INVENTORY' });
+    expect(store.getState().player.coins).toBe(coinsBefore);
+    expect(store.getState().restaurant.objects).toHaveLength(objectCountBefore);
+    expect(grid.getAllObjects()).toHaveLength(gridCountBefore);
+
+    store.addInventoryObject('table_small');
+    expect(
+      system.tryPlace('table_small', { col: 3, row: 3 }, 0, undefined, { source: 'inventory' })
+        .success,
+    ).toBe(true);
+    expect(store.getState().player.coins).toBe(coinsBefore);
+    expect(store.getInventoryCount('table_small')).toBe(0);
+    expect(store.getState().restaurant.objects).toHaveLength(objectCountBefore + 1);
+    system.destroy();
+  });
+
   it('recomputes station status and emits changes when work cells are occupied or cleared', () => {
     const { system } = setup();
     let nextId = 0;

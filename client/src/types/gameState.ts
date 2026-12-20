@@ -11,7 +11,22 @@ export interface PlacedObjectRecord {
   facing: Direction | null;
 }
 
+export interface PlayerStats {
+  totalCoinsEarned: number;
+  totalCoinsSpent: number;
+  totalXpEarned: number;
+  dishesCooked: number;
+  dishesServed: number;
+  customersServed: number;
+  customersLost: number;
+  objectsPlaced: number;
+  objectsSold: number;
+}
+
 export interface GameState {
+  profile: {
+    restaurantName: string;
+  };
   player: {
     coins: number;
     gems: number;
@@ -26,6 +41,11 @@ export interface GameState {
   restaurant: {
     objects: PlacedObjectRecord[];
   };
+  inventory: {
+    objects: Partial<Record<ObjectDefId, number>>;
+  };
+  stats: PlayerStats;
+  // Future slices: cooking and customers.
 }
 
 export type DeepReadonly<T> = T extends (...args: never[]) => unknown

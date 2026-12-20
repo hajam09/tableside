@@ -32,6 +32,8 @@ import {
 import { getAllObjectDefs, getObjectsUnlockedAtLevel } from '@data/objectHelpers';
 import { getObjectDef, OBJECT_IDS } from '@data/objects';
 import { printObjectTable } from '../dev/objectDebug';
+import { validateGameState } from '../systems/stateValidation';
+import { selectLevelProgress } from '../systems/selectors';
 
 export class GameScene extends BaseScene {
   private gridSystem?: GridSystem;
@@ -42,6 +44,7 @@ export class GameScene extends BaseScene {
   private systemManager?: SystemManager;
   private hiddenAt: number | null = null;
   private catalogObjectIndex = 0;
+  private restaurantNameIndex = 0;
 
   private readonly addCoinsKey = (): void => gameContext.store.addCoins(100);
   private readonly addXpKey = (): void => gameContext.store.addXp(50);
@@ -83,6 +86,27 @@ export class GameScene extends BaseScene {
   };
   private readonly printObjectsKey = (): void => {
     if (import.meta.env.DEV) printObjectTable();
+  };
+  private readonly inventoryKey = (event: KeyboardEvent): void => {
+    if (!import.meta.env.DEV) return;
+    const defId =
+      this.placementController?.getCurrentTool() ?? OBJECT_IDS[this.catalogObjectIndex];
+    if (event.shiftKey) {
+      if (!gameContext.store.removeInventoryObject(defId)) {
+        console.info(`[Inventory] No ${getObjectDef(defId).name} to remove.`);
+      }
+    } else {
+      gameContext.store.addInventoryObject(defId);
+    }
+  };
+  private readonly renameRestaurantKey = (): void => {
+    if (!import.meta.env.DEV) return;
+    const names = ['My Restaurant', 'The Cozy Spoon', 'Maple & Stone'];
+    const name = names[this.restaurantNameIndex % names.length];
+    this.restaurantNameIndex += 1;
+    if (gameContext.store.setRestaurantName(name)) {
+      console.info(`[Profile] Restaurant renamed to "${name}".`);
+    }
   };
   private readonly logLevelUpRecipes = (payload: { level: number; delta: number }): void => {
     if (!import.meta.env.DEV) return;
@@ -137,6 +161,8 @@ export class GameScene extends BaseScene {
       this.input.keyboard?.off('keydown-P', this.togglePauseKey);
       this.input.keyboard?.off('keydown-M', this.printRecipesKey);
       this.input.keyboard?.off('keydown-O', this.printObjectsKey);
+      this.input.keyboard?.off('keydown-I', this.inventoryKey);
+      this.input.keyboard?.off('keydown-N', this.renameRestaurantKey);
       this.input.keyboard?.off('keydown', this.handleCatalogHotkeys);
       eventBus.off(GameEvents.LEVEL_UP, this.logLevelUpRecipes);
     }
@@ -241,12 +267,31 @@ export class GameScene extends BaseScene {
         systems: this.systemManager,
         recipes: { all: getAllRecipes(), get: getRecipe, print: printRecipeTable },
         objects: { all: getAllObjectDefs(), get: getObjectDef, print: printObjectTable },
+        player: {
+          get stats() {
+            return gameContext.store.getState().stats;
+          },
+          get progress() {
+            const state = gameContext.store.getState();
+            return selectLevelProgress(state);
+          },
+          get inventory() {
+            return gameContext.store.getState().inventory.objects;
+          },
+          validate: () => {
+            const result = validateGameState(gameContext.store.getState());
+            console.info('[Game state validation]', result);
+            return result;
+          },
+        },
       };
       this.input.keyboard?.on('keydown-C', this.addCoinsKey);
       this.input.keyboard?.on('keydown-X', this.addXpKey);
       this.input.keyboard?.on('keydown-T', this.advanceTimeKey);
       this.input.keyboard?.on('keydown-P', this.togglePauseKey);
       this.input.keyboard?.on('keydown-O', this.printObjectsKey);
+      this.input.keyboard?.on('keydown-I', this.inventoryKey);
+      this.input.keyboard?.on('keydown-N', this.renameRestaurantKey);
       this.input.keyboard?.on('keydown', this.handleCatalogHotkeys);
     }
     this.systemManager.initAll();

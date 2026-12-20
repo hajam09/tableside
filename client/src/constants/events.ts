@@ -12,6 +12,8 @@ export enum GameEvents {
   GEMS_CHANGED = 'GEMS_CHANGED',
   XP_CHANGED = 'XP_CHANGED',
   LEVEL_UP = 'LEVEL_UP',
+  INVENTORY_CHANGED = 'INVENTORY_CHANGED',
+  PROFILE_CHANGED = 'PROFILE_CHANGED',
   GRID_OBJECT_PLACED = 'GRID_OBJECT_PLACED',
   GRID_OBJECT_REMOVED = 'GRID_OBJECT_REMOVED',
   GRID_OBJECT_MOVED = 'GRID_OBJECT_MOVED',
@@ -31,6 +33,8 @@ export interface GameEventPayloads {
   [GameEvents.GEMS_CHANGED]: { gems: number; delta: number };
   [GameEvents.XP_CHANGED]: { xp: number; delta: number };
   [GameEvents.LEVEL_UP]: { level: number; delta: number };
+  [GameEvents.INVENTORY_CHANGED]: { defId: ObjectDefId; count: number; delta: number };
+  [GameEvents.PROFILE_CHANGED]: { restaurantName: string };
   [GameEvents.GRID_OBJECT_PLACED]: {
     id: string;
     object: Readonly<GridObjectInfo>;

@@ -13,12 +13,16 @@ import type { PlaceableEntityFactory, PlaceableEntityHandle } from '../../entiti
 import { SeatingModel } from './SeatingModel';
 import { StationModel } from './StationModel';
 import { getSellValue } from '../../data/objectHelpers';
+import { selectLevel } from '../selectors';
 
 export { SELL_REFUND_RATIO } from '../../data/objectHelpers';
 
 export type RestaurantPlacementResult =
   | PlacementResult
-  | { success: false; reason: 'INSUFFICIENT_FUNDS' | 'LEVEL_TOO_LOW' };
+  | {
+      success: false;
+      reason: 'INSUFFICIENT_FUNDS' | 'LEVEL_TOO_LOW' | 'NOT_IN_INVENTORY';
+    };
 
 /** Keeps the serialisable restaurant state, derived grid occupancy, and entities aligned. */
 export class RestaurantSystem extends BaseSystem {
@@ -56,13 +60,21 @@ export class RestaurantSystem extends BaseSystem {
     origin: GridPosition,
     orientation: Orientation,
     facing?: Direction,
+    opts: { source?: 'purchase' | 'inventory' } = {},
   ): RestaurantPlacementResult {
+    const source = opts.source ?? 'purchase';
     const definition = getObjectDef(defId);
-    if (this.store.getState().player.level < definition.unlockLevel) {
+    if (selectLevel(this.store.getState()) < definition.unlockLevel) {
       return { success: false, reason: 'LEVEL_TOO_LOW' };
     }
     const placement = this.grid.canPlace(origin, definition.footprint, orientation);
     if (!placement.success) return placement;
+    if (source === 'inventory' && this.store.getInventoryCount(defId) < 1) {
+      return { success: false, reason: 'NOT_IN_INVENTORY' };
+    }
+    if (source === 'purchase' && this.store.getState().player.coins < definition.cost) {
+      return { success: false, reason: 'INSUFFICIENT_FUNDS' };
+    }
 
     const id = crypto.randomUUID();
     const record: PlacedObjectRecord = {
@@ -75,10 +87,6 @@ export class RestaurantSystem extends BaseSystem {
           ? (facing ?? Direction.SE)
           : null,
     };
-    if (!this.store.spendCoins(definition.cost)) {
-      return { success: false, reason: 'INSUFFICIENT_FUNDS' };
-    }
-
     let saved = false;
     let placed = false;
     let entity: PlaceableEntityHandle | undefined;
@@ -94,18 +102,29 @@ export class RestaurantSystem extends BaseSystem {
       });
       if (!result.success) {
         this.store.removePlacedObject(id);
-        this.store.addCoins(definition.cost);
         return result;
       }
       placed = true;
       entity = this.entityFactory.create(record, this.grid, this.stations);
+      if (source === 'inventory') {
+        if (!this.store.removeInventoryObject(defId)) {
+          entity.destroyEntity();
+          this.grid.remove(id);
+          this.store.removePlacedObject(id);
+          return { success: false, reason: 'NOT_IN_INVENTORY' };
+        }
+      } else if (!this.store.spendCoins(definition.cost)) {
+        entity.destroyEntity();
+        this.grid.remove(id);
+        this.store.removePlacedObject(id);
+        return { success: false, reason: 'INSUFFICIENT_FUNDS' };
+      }
       this.entities.set(id, entity);
       return { success: true };
     } catch (error) {
       entity?.destroyEntity();
       if (placed) this.grid.remove(id);
       if (saved) this.store.removePlacedObject(id);
-      this.store.addCoins(definition.cost);
       throw error;
     }
   }
@@ -121,6 +140,7 @@ export class RestaurantSystem extends BaseSystem {
     if (!this.store.removePlacedObject(id)) {
       throw new Error(`Placed object "${id}" disappeared during removal.`);
     }
+    // Returning placed items to inventory belongs to RG-29's move/sell flow.
     this.store.addCoins(getSellValue(definition));
     return true;
   }
