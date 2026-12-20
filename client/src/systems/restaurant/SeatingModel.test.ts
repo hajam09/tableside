@@ -64,6 +64,28 @@ describe('SeatingModel', () => {
     );
   });
 
+  it('seats chairs beside any cell of a family table and caps its eight seats', () => {
+    const table = record('family-table', 'table_family', 5, 5, null);
+    const chairs = [
+      record('family-seat-a', 'chair_basic', 4, 5, Direction.SE),
+      record('family-seat-b', 'chair_basic', 4, 6, Direction.SE),
+      record('family-seat-c', 'chair_basic', 7, 5, Direction.NW),
+      record('family-seat-d', 'chair_basic', 7, 6, Direction.NW),
+      record('family-seat-e', 'chair_basic', 5, 4, Direction.SW),
+      record('family-seat-f', 'chair_basic', 6, 4, Direction.SW),
+      record('family-seat-g', 'chair_basic', 5, 7, Direction.NE),
+      record('family-seat-h', 'chair_basic', 6, 7, Direction.NE),
+      record('family-seat-extra', 'chair_basic', 4, 4, Direction.SE),
+    ];
+    place(table);
+    chairs.forEach(place);
+
+    seating.rebuild(grid, [table, ...chairs]);
+
+    expect(seating.getSeatsForTable(table.id)).toHaveLength(8);
+    expect(seating.getSeatForChair('family-seat-extra')).toBeUndefined();
+  });
+
   it('reserves and releases seats, skips reservations, and drops a removed chair reservation', () => {
     const table = record('table-1', 'table_small', 5, 5, null);
     const chair = record('chair-1', 'chair_basic', 4, 5, Direction.SE);

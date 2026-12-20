@@ -18,7 +18,9 @@ export class PlaceableEntity extends BaseEntity {
     super(scene, 0, 0);
     const definition = getObjectDef(record.defId);
     const front = grid.getFrontCell(record.origin, definition.footprint, record.orientation);
-    const sprite = placeOnGrid(scene.add.image(0, 0, textureKey), front, 'object');
+    const image = scene.add.image(0, 0, textureKey);
+    if (definition.tint !== undefined) image.setTint(definition.tint);
+    const sprite = placeOnGrid(image, front, 'object');
     this.add(sprite);
     this.setPosition(sprite.x, sprite.y).setDepth(getIsoDepth(front, DepthLayer.OBJECT));
     sprite.setPosition(0, 0).setDepth(0);

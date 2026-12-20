@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameEvents } from '../constants/events';
 import { eventBus } from './EventBus';
 import { GameStore } from './GameStore';
+import { Direction } from '../utils/direction';
 
 describe('GameStore', () => {
   let store: GameStore;
@@ -81,7 +82,7 @@ describe('GameStore', () => {
     expect(store.getState().restaurant.objects).toHaveLength(4);
   });
 
-  it('rejects station records without a facing', () => {
+  it('requires facings for stations and chairs, and null facing for decor', () => {
     expect(() =>
       store.addPlacedObject({
         id: 'stove-null-facing',
@@ -90,7 +91,25 @@ describe('GameStore', () => {
         orientation: 0,
         facing: null,
       }),
-    ).toThrow(/without a facing/);
+    ).toThrow(/invalid facing/);
+    expect(() =>
+      store.addPlacedObject({
+        id: 'chair-null-facing',
+        defId: 'chair_basic',
+        origin: { col: 4, row: 5 },
+        orientation: 0,
+        facing: null,
+      }),
+    ).toThrow(/invalid facing/);
+    expect(() =>
+      store.addPlacedObject({
+        id: 'decor-facing',
+        defId: 'plant_small',
+        origin: { col: 6, row: 5 },
+        orientation: 0,
+        facing: Direction.SE,
+      }),
+    ).toThrow(/invalid facing/);
     expect(store.getState().restaurant.objects).toHaveLength(4);
   });
 

@@ -8,6 +8,7 @@ import { TableEntity } from './TableEntity';
 import type { PlaceableEntity } from './PlaceableEntity';
 import type { StationModel } from '../systems/restaurant/StationModel';
 import { StoveEntity } from './StoveEntity';
+import { DecorEntity } from './DecorEntity';
 
 type EntityCreator = (
   scene: Phaser.Scene,
@@ -21,6 +22,7 @@ const ENTITY_BY_CATEGORY: Record<ObjectCategory, EntityCreator> = {
   [ObjectCategory.CHAIR]: (scene, record, grid) => new ChairEntity(scene, record, grid),
   [ObjectCategory.STOVE]: (scene, record, grid, stations) =>
     new StoveEntity(scene, record, grid, stations),
+  [ObjectCategory.DECOR]: (scene, record, grid) => new DecorEntity(scene, record, grid),
 } as const;
 
 export class EntityFactory {

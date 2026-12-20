@@ -12,8 +12,9 @@ import type { GridModel } from '../grid/GridModel';
 import type { PlaceableEntityFactory, PlaceableEntityHandle } from '../../entities/EntityFactory';
 import { SeatingModel } from './SeatingModel';
 import { StationModel } from './StationModel';
+import { getSellValue } from '../../data/objectHelpers';
 
-export const SELL_REFUND_RATIO = 0.5;
+export { SELL_REFUND_RATIO } from '../../data/objectHelpers';
 
 export type RestaurantPlacementResult =
   | PlacementResult
@@ -120,7 +121,7 @@ export class RestaurantSystem extends BaseSystem {
     if (!this.store.removePlacedObject(id)) {
       throw new Error(`Placed object "${id}" disappeared during removal.`);
     }
-    this.store.addCoins(Math.floor(definition.cost * SELL_REFUND_RATIO));
+    this.store.addCoins(getSellValue(definition));
     return true;
   }
 

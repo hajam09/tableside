@@ -4,7 +4,7 @@ import { GameEvents } from '../constants/events';
 import { eventBus } from './EventBus';
 import { timeService } from './TimeService';
 import type { DeepReadonly, GameState, PlacedObjectRecord } from '../types/gameState';
-import { getObjectDef } from '../data/objects';
+import { getObjectDef, ObjectCategory } from '../data/objects';
 
 type Selector<T> = (state: GameState) => T;
 type Listener<T> = (value: T, previous: T) => void;
@@ -64,8 +64,8 @@ export class GameStore {
   }
 
   addPlacedObject(record: PlacedObjectRecord): boolean {
-    if (getObjectDef(record.defId).station && record.facing === null) {
-      const message = `GameStore cannot add station "${record.id}" without a facing.`;
+    if (!hasValidFacing(record)) {
+      const message = `GameStore cannot add object "${record.id}" with an invalid facing.`;
       if (import.meta.env.DEV) throw new Error(message);
       console.warn(message);
       return false;
@@ -139,8 +139,8 @@ export class GameStore {
 
   replaceState(state: GameState): void {
     for (const record of state.restaurant.objects) {
-      if (getObjectDef(record.defId).station && record.facing === null) {
-        throw new Error(`GameStore cannot restore station "${record.id}" without a facing.`);
+      if (!hasValidFacing(record)) {
+        throw new Error(`GameStore cannot restore object "${record.id}" with an invalid facing.`);
       }
     }
     this.state = freezeState(cloneState(state));
@@ -185,6 +185,13 @@ export class GameStore {
     console.warn(message);
     return false;
   }
+}
+
+function hasValidFacing(record: PlacedObjectRecord): boolean {
+  const definition = getObjectDef(record.defId);
+  const requiresFacing =
+    definition.category === ObjectCategory.CHAIR || definition.category === ObjectCategory.STOVE;
+  return requiresFacing ? record.facing !== null : record.facing === null;
 }
 
 function shallowEqual<T>(first: T, second: T): boolean {

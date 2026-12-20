@@ -7,6 +7,8 @@ import { Direction } from '../../utils/direction';
 import { GameStore } from '../GameStore';
 import { GridModel } from '../grid/GridModel';
 import { RestaurantSystem } from './RestaurantSystem';
+import { getSellValue } from '../../data/objectHelpers';
+import { getObjectDef } from '../../data/objects';
 
 describe('RestaurantSystem', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -52,6 +54,20 @@ describe('RestaurantSystem', () => {
     system.rebuildFromState();
     expect(grid.getAllObjects()).toHaveLength(1);
     expect(factory.create).toHaveBeenCalledTimes(4);
+    system.destroy();
+  });
+
+  it('uses the catalog refund helper for odd-cost items', () => {
+    const { store, system } = setup();
+    vi.stubGlobal('crypto', { randomUUID: () => 'cushioned-chair' });
+    store.addXp(383);
+    expect(system.tryPlace('chair_cushioned', { col: 3, row: 3 }, 0, Direction.SE).success).toBe(
+      true,
+    );
+    const refund = getSellValue(getObjectDef('chair_cushioned'));
+    expect(refund).toBe(22);
+    expect(system.remove('cushioned-chair')).toBe(true);
+    expect(store.getState().player.coins).toBe(477);
     system.destroy();
   });
 

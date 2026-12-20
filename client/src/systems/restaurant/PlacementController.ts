@@ -146,6 +146,7 @@ export class PlacementController extends BaseSystem {
     this.lastHoverKey = null;
     const definition = getObjectDef(defId);
     this.ghost = this.scene.add.image(0, 0, definition.textureKey).setAlpha(0.5);
+    if (definition.tint !== undefined) this.ghost.setTint(definition.tint);
     this.updateGhostTexture();
   }
 
@@ -165,7 +166,11 @@ export class PlacementController extends BaseSystem {
     if (definition.category === ObjectCategory.CHAIR || definition.station) {
       this.facing = rotateDirectionCW(this.facing);
       this.updateGhostTexture();
-    } else if (definition.footprint.cols !== definition.footprint.rows) {
+    } else if (
+      definition.footprint.cols !== definition.footprint.rows ||
+      definition.footprint.cols > 1 ||
+      definition.footprint.rows > 1
+    ) {
       this.orientation = this.orientation === 0 ? 1 : 0;
       this.updateGhostTexture();
     }
@@ -220,13 +225,16 @@ export class PlacementController extends BaseSystem {
         .setTexture(definition.textureKey)
         .setFlipX(
           definition.footprint.cols !== definition.footprint.rows && this.orientation === 1,
-        );
+        )
+        .clearTint();
+      if (definition.tint !== undefined) this.ghost.setTint(definition.tint);
       return;
     }
     const texture = definition.station
       ? getFacingTexture(this.facing, ImageKeys.STOVE_FRONT, ImageKeys.STOVE_BACK)
       : getFacingTexture(this.facing);
-    this.ghost.setTexture(texture.textureKey).setFlipX(texture.flipX);
+    this.ghost.setTexture(texture.textureKey).setFlipX(texture.flipX).clearTint();
+    if (definition.tint !== undefined) this.ghost.setTint(definition.tint);
   }
 
   private showFailure(result: Exclude<RestaurantPlacementResult, { success: true }>): void {

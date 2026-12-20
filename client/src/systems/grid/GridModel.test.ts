@@ -5,6 +5,7 @@ import type { GridLayout } from '../../data/layouts';
 import { CellState, PlacementFailureReason } from '../../types/grid';
 import type { GridBounds, GridObjectInfo } from '../../types/grid';
 import { GridModel } from './GridModel';
+import { getObjectDef } from '../../data/objects';
 
 const objectInfo = (
   id: string,
@@ -167,5 +168,39 @@ describe('GridModel', () => {
       col: 2,
       row: 2,
     });
+  });
+
+  it('places a fountain only in an entirely free, unlocked 2x2 footprint', () => {
+    const model = new GridModel(
+      createLayout(6, 6, { minCol: 2, maxCol: 5, minRow: 2, maxRow: 5 }),
+    );
+    const fountain = getObjectDef('fountain');
+    expect(model.canPlace({ col: 3, row: 3 }, fountain.footprint, 0)).toEqual({ success: true });
+    expect(
+      model.place({
+        id: 'existing',
+        origin: { col: 3, row: 3 },
+        footprint: { cols: 1, rows: 1 },
+        orientation: 0,
+        blocksMovement: true,
+      }),
+    ).toEqual({ success: true });
+    expect(model.canPlace({ col: 3, row: 3 }, fountain.footprint, 0)).toEqual({
+      success: false,
+      reason: PlacementFailureReason.CELL_OCCUPIED,
+    });
+    expect(model.canPlace({ col: 1, row: 3 }, fountain.footprint, 0)).toEqual({
+      success: false,
+      reason: PlacementFailureReason.CELL_LOCKED,
+    });
+    expect(
+      model.place({
+        id: 'open-fountain',
+        origin: { col: 4, row: 4 },
+        footprint: fountain.footprint,
+        orientation: 0,
+        blocksMovement: fountain.blocksMovement,
+      }),
+    ).toEqual({ success: true });
   });
 });

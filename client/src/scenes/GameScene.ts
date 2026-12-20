@@ -29,6 +29,9 @@ import {
   getRecipe,
   getRecipesUnlockedAtLevel,
 } from '@data/recipeHelpers';
+import { getAllObjectDefs, getObjectsUnlockedAtLevel } from '@data/objectHelpers';
+import { getObjectDef, OBJECT_IDS } from '@data/objects';
+import { printObjectTable } from '../dev/objectDebug';
 
 export class GameScene extends BaseScene {
   private gridSystem?: GridSystem;
@@ -38,6 +41,7 @@ export class GameScene extends BaseScene {
   private cameraController?: CameraController;
   private systemManager?: SystemManager;
   private hiddenAt: number | null = null;
+  private catalogObjectIndex = 0;
 
   private readonly addCoinsKey = (): void => gameContext.store.addCoins(100);
   private readonly addXpKey = (): void => gameContext.store.addXp(50);
@@ -56,6 +60,18 @@ export class GameScene extends BaseScene {
     if (event.code === 'Digit3') this.placementController.startPlacing('chair_basic');
     if (event.code === 'Digit4') this.placementController.startPlacing('stove_basic');
   };
+  private readonly handleCatalogHotkeys = (event: KeyboardEvent): void => {
+    if (!import.meta.env.DEV) return;
+    if (event.code === 'BracketLeft') {
+      this.catalogObjectIndex =
+        (this.catalogObjectIndex - 1 + OBJECT_IDS.length) % OBJECT_IDS.length;
+    } else if (event.code === 'BracketRight') {
+      this.catalogObjectIndex = (this.catalogObjectIndex + 1) % OBJECT_IDS.length;
+    } else {
+      return;
+    }
+    this.placementController?.startPlacing(OBJECT_IDS[this.catalogObjectIndex]);
+  };
   private readonly logSeatsKey = (): void => {
     if (import.meta.env.DEV) console.log(this.restaurantSystem?.seating.getAllSeats() ?? []);
   };
@@ -65,11 +81,18 @@ export class GameScene extends BaseScene {
   private readonly printRecipesKey = (): void => {
     if (import.meta.env.DEV) printRecipeTable();
   };
+  private readonly printObjectsKey = (): void => {
+    if (import.meta.env.DEV) printObjectTable();
+  };
   private readonly logLevelUpRecipes = (payload: { level: number; delta: number }): void => {
     if (!import.meta.env.DEV) return;
     const unlocked = getRecipesUnlockedAtLevel(payload.level);
     if (unlocked.length > 0) {
       console.info(`[Recipes] Unlocked at level ${payload.level}:`, unlocked.map(({ name }) => name));
+    }
+    const newObjects = getObjectsUnlockedAtLevel(payload.level);
+    if (newObjects.length > 0) {
+      console.info(`[Items] Unlocked at level ${payload.level}:`, newObjects.map(({ name }) => name));
     }
   };
   private readonly handleObjectPointerUp = (pointer: Phaser.Input.Pointer): void => {
@@ -113,6 +136,8 @@ export class GameScene extends BaseScene {
       this.input.keyboard?.off('keydown-T', this.advanceTimeKey);
       this.input.keyboard?.off('keydown-P', this.togglePauseKey);
       this.input.keyboard?.off('keydown-M', this.printRecipesKey);
+      this.input.keyboard?.off('keydown-O', this.printObjectsKey);
+      this.input.keyboard?.off('keydown', this.handleCatalogHotkeys);
       eventBus.off(GameEvents.LEVEL_UP, this.logLevelUpRecipes);
     }
     this.input.keyboard?.off('keydown-G', this.toggleGridLinesKey);
@@ -215,11 +240,14 @@ export class GameScene extends BaseScene {
         time: timeService,
         systems: this.systemManager,
         recipes: { all: getAllRecipes(), get: getRecipe, print: printRecipeTable },
+        objects: { all: getAllObjectDefs(), get: getObjectDef, print: printObjectTable },
       };
       this.input.keyboard?.on('keydown-C', this.addCoinsKey);
       this.input.keyboard?.on('keydown-X', this.addXpKey);
       this.input.keyboard?.on('keydown-T', this.advanceTimeKey);
       this.input.keyboard?.on('keydown-P', this.togglePauseKey);
+      this.input.keyboard?.on('keydown-O', this.printObjectsKey);
+      this.input.keyboard?.on('keydown', this.handleCatalogHotkeys);
     }
     this.systemManager.initAll();
     document.addEventListener('visibilitychange', this.handleVisibilityChange);

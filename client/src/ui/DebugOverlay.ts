@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import { DepthLayer } from '../constants/depth';
 import { gameContext } from '../systems/GameContext';
+import { getObjectDef } from '../data/objects';
+import { formatCoins } from '../utils/format';
 
 /** Screen-space development HUD; reads game state and systems through shared context. */
 export class DebugOverlay {
@@ -43,13 +45,14 @@ export class DebugOverlay {
       ? gameContext.restaurantSystem?.stations.getStation(occupant)
       : undefined;
     const tool = gameContext.placementController?.getCurrentTool() ?? 'none';
+    const selectedItem = tool === 'none' ? undefined : getObjectDef(tool);
 
     this.statsText.setText(
       `Coins: ${coins}  XP: ${xp}  Level: ${level}  FPS: ${this.currentFps.toFixed(0)}`,
     );
     this.statusText.setText(
       [
-        `Tool: ${tool}  Seats: ${seats ?? 'no table'}`,
+        `Item: ${selectedItem ? `${selectedItem.name} cost ${formatCoins(selectedItem.cost)} unlock ${selectedItem.unlockLevel} ambience ${selectedItem.ambience ?? 0}` : 'none'}  Seats: ${seats ?? 'no table'}`,
         `Station: ${station ? `${station.status} work (${station.workCell.col},${station.workCell.row}) slots ${station.slots}` : 'no station'}`,
         `Hover: ${hover ? `${hover.col},${hover.row}` : 'none'}  Zoom: ${camera?.getZoom().toFixed(2) ?? '1.00'}`,
         `Camera: ${center ? `${center.x.toFixed(0)},${center.y.toFixed(0)}` : 'n/a'}  Drag: ${camera?.isDragging() ? 'yes' : 'no'}`,

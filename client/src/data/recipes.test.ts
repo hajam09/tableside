@@ -15,7 +15,7 @@ import {
   isRecipeUnlocked,
 } from './recipeHelpers';
 import { DEFAULT_HOLD_TIME_MS } from '../constants/recipeConstants';
-import { getRecipeIconPlaceholderKeys } from '../systems/PlaceholderTextures';
+import { getPlaceholderTextureKeys } from '../systems/PlaceholderTextures';
 
 const recipes = getAllRecipes();
 
@@ -65,7 +65,7 @@ describe('recipe catalog', () => {
       'station' in definition ? [definition.station.type] : [],
     );
     const imageKeys = Object.values(ImageKeys);
-    const generatedKeys = getRecipeIconPlaceholderKeys();
+    const generatedKeys = getPlaceholderTextureKeys();
     for (const recipe of recipes) {
       expect(stationTypes).toContain(recipe.stationType);
       expect(recipe.iconKey).toBe(`dish_${recipe.id}`);
