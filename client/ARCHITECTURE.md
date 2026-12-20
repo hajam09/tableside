@@ -25,3 +25,9 @@ Keep game logic/data separate from rendering. Scenes delegate work to systems; m
 ## Adding an asset
 
 Add a key to `ImageKeys`, `SpritesheetKeys`, or `AudioKeys` in `data/assetManifest.ts`, then add a matching typed entry to `ASSET_MANIFEST` with its path relative to `/assets`. Images need `type: 'image'`; spritesheets use `type: 'spritesheet'` and `frameConfig`; audio uses `type: 'audio'`. Store files under `public/assets/`; `AssetLoader` queues them automatically. Runtime placeholders are generated only when a matching image key was not loaded.
+
+## Isometric rules
+
+The map uses 128×64 diamond tiles. Grid `col` increases toward screen bottom-right and `row` toward bottom-left; tile centres project from `ISO_ORIGIN` with `x = originX + (col - row) × TILE_WIDTH / 2` and `y = originY + (col + row) × TILE_HEIGHT / 2`. The configured canvas is sized from the projected map bounds so the full grid fits at 1:1 world scale.
+
+Place floors at their tile centres with origin `(0.5, 0.5)`. Anchor standing objects at the tile's bottom vertex with origin `(0.5, 1)`; characters use the tile centre plus `CHARACTER_FOOT_OFFSET` and origin `(0.5, 1)`. Use `placeOnGrid(sprite, position, kind)` for placement. Depth grows with `col + row`; `DepthLayer` keeps floors and floor decor below world objects and UI above them.

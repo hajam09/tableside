@@ -4,6 +4,7 @@ import type { AssetEntry } from '../types/assets';
 export const ImageKeys = {
   FLOOR_A: 'tile_floor_a',
   FLOOR_B: 'tile_floor_b',
+  TILE_HIGHLIGHT: 'tile_highlight',
   TABLE: 'table',
   CHAIR: 'chair',
   STOVE: 'stove',
