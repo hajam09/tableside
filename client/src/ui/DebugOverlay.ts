@@ -1,0 +1,65 @@
+import Phaser from 'phaser';
+import { DepthLayer } from '../constants/depth';
+import { gameContext } from '../systems/GameContext';
+
+/** Screen-space development HUD; reads game state and systems through shared context. */
+export class DebugOverlay {
+  private readonly statsText: Phaser.GameObjects.Text;
+  private readonly statusText: Phaser.GameObjects.Text;
+  private readonly unsubscribeStore: () => void;
+  private currentFps = 0;
+
+  constructor(scene: Phaser.Scene) {
+    const style: Phaser.Types.GameObjects.Text.TextStyle = {
+      fontFamily: 'Arial, sans-serif',
+      fontSize: '13px',
+      color: '#ffffff',
+      backgroundColor: '#1e1e2e',
+    };
+    this.statsText = scene.add
+      .text(12, 12, '', style)
+      .setScrollFactor(0)
+      .setDepth(DepthLayer.UI);
+    this.statusText = scene.add
+      .text(12, 34, '', style)
+      .setScrollFactor(0)
+      .setDepth(DepthLayer.UI);
+    this.unsubscribeStore = gameContext.store.subscribe((state) => state.player, () => this.update(0));
+    this.update(0);
+  }
+
+  update(delta: number): void {
+    if (delta > 0) this.currentFps = 1000 / delta;
+    const { coins, xp, level } = gameContext.store.getState().player;
+    const camera = gameContext.cameraController;
+    const center = camera?.getCenter();
+    const hover = gameContext.gridSystem?.getHoveredCell();
+    const occupant = hover && gameContext.gridSystem?.model.getOccupant(hover);
+    const record = occupant ? gameContext.store.getPlacedObject(occupant) : undefined;
+    const seats = record
+      ? gameContext.restaurantSystem?.seating.getSeatsForTable(record.id).length
+      : undefined;
+    const station = occupant
+      ? gameContext.restaurantSystem?.stations.getStation(occupant)
+      : undefined;
+    const tool = gameContext.placementController?.getCurrentTool() ?? 'none';
+
+    this.statsText.setText(
+      `Coins: ${coins}  XP: ${xp}  Level: ${level}  FPS: ${this.currentFps.toFixed(0)}`,
+    );
+    this.statusText.setText(
+      [
+        `Tool: ${tool}  Seats: ${seats ?? 'no table'}`,
+        `Station: ${station ? `${station.status} work (${station.workCell.col},${station.workCell.row}) slots ${station.slots}` : 'no station'}`,
+        `Hover: ${hover ? `${hover.col},${hover.row}` : 'none'}  Zoom: ${camera?.getZoom().toFixed(2) ?? '1.00'}`,
+        `Camera: ${center ? `${center.x.toFixed(0)},${center.y.toFixed(0)}` : 'n/a'}  Drag: ${camera?.isDragging() ? 'yes' : 'no'}`,
+      ].join('\n'),
+    );
+  }
+
+  destroy(): void {
+    this.unsubscribeStore();
+    this.statsText.destroy();
+    this.statusText.destroy();
+  }
+}

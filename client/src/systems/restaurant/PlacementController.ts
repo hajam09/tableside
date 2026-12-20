@@ -1,5 +1,4 @@
 import Phaser from 'phaser';
-import { DepthLayer } from '../../constants/depth';
 import { getObjectDef, ObjectCategory } from '../../data/objects';
 import type { ObjectDefId } from '../../data/objects';
 import { ImageKeys } from '../../data/assetManifest';
@@ -17,21 +16,21 @@ import type { GameStore } from '../GameStore';
 import { GridSystem } from '../grid/GridSystem';
 import { RestaurantSystem, type RestaurantPlacementResult } from './RestaurantSystem';
 import { StationStatus } from './StationModel';
+import { eventBus } from '../EventBus';
+import { GameEvents } from '../../constants/events';
+import type { CameraController } from '../camera/CameraController';
 
 type PlacementMode = { kind: 'IDLE' } | { kind: 'PLACING'; defId: ObjectDefId };
-
-const TOAST_DURATION_MS = 1_500;
 
 export class PlacementController extends BaseSystem {
   private mode: PlacementMode = { kind: 'IDLE' };
   private orientation: Orientation = 0;
   private facing = Direction.SE;
   private ghost?: Phaser.GameObjects.Image;
-  private toast?: Phaser.GameObjects.Text;
-  private toastTimer?: Phaser.Time.TimerEvent;
   private lastHoverKey: string | null = null;
 
-  private readonly handlePointerDown = (pointer: Phaser.Input.Pointer): void => {
+  private readonly handlePointerUp = (pointer: Phaser.Input.Pointer): void => {
+    if (this.camera.wasDragGesture()) return;
     if (this.mode.kind === 'PLACING') {
       if (pointer.button === 2) {
         this.cancel();
@@ -56,24 +55,14 @@ export class PlacementController extends BaseSystem {
     private readonly gridSystem: GridSystem,
     private readonly restaurant: RestaurantSystem,
     private readonly store: GameStore,
+    private readonly camera: CameraController,
   ) {
     super();
   }
 
   init(): void {
-    this.toast = this.scene.add
-      .text(12, 66, '', {
-        fontFamily: 'Arial, sans-serif',
-        fontSize: '14px',
-        color: '#ffffff',
-        backgroundColor: '#7a2525',
-        padding: { x: 8, y: 5 },
-      })
-      .setScrollFactor(0)
-      .setDepth(DepthLayer.UI)
-      .setVisible(false);
     this.scene.input.mouse?.disableContextMenu();
-    this.scene.input.on('pointerdown', this.handlePointerDown);
+    this.scene.input.on('pointerup', this.handlePointerUp);
     this.scene.input.keyboard?.on('keydown-R', this.handleRotate);
     this.scene.input.keyboard?.on('keydown-ESC', this.handleCancel);
   }
@@ -144,12 +133,9 @@ export class PlacementController extends BaseSystem {
     this.mode = { kind: 'IDLE' };
     this.ghost?.destroy();
     this.ghost = undefined;
-    this.scene.input.off('pointerdown', this.handlePointerDown);
+    this.scene.input.off('pointerup', this.handlePointerUp);
     this.scene.input.keyboard?.off('keydown-R', this.handleRotate);
     this.scene.input.keyboard?.off('keydown-ESC', this.handleCancel);
-    this.toastTimer?.remove(false);
-    this.toast?.destroy();
-    this.toast = undefined;
   }
 
   startPlacing(defId: ObjectDefId): void {
@@ -254,11 +240,7 @@ export class PlacementController extends BaseSystem {
   }
 
   private showMessage(message: string): void {
-    this.toastTimer?.remove(false);
-    this.toast?.setText(message).setVisible(true);
-    this.toastTimer = this.scene.time.delayedCall(TOAST_DURATION_MS, () => {
-      this.toast?.setVisible(false);
-    });
+    eventBus.emit(GameEvents.TOAST_REQUESTED, { text: message, durationMs: 1_500 });
   }
 
   private showWorkCell(cell: GridPosition, walkable: boolean, id: string): void {

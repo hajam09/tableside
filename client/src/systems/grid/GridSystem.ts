@@ -7,6 +7,7 @@ import { GridRenderer } from './GridRenderer';
 
 /** Owns the pure grid model and its scene-specific renderer. */
 export class GridSystem extends BaseSystem {
+  override readonly runWhenPaused = true;
   readonly model: GridModel;
   readonly renderer: GridRenderer;
   private readonly picker: IsoPicker;
@@ -40,5 +41,10 @@ export class GridSystem extends BaseSystem {
   /** Returns a copy of the currently hovered grid position, if any. */
   getHoveredCell(): GridPosition | null {
     return this.hoveredCell ? { ...this.hoveredCell } : null;
+  }
+
+  /** Resolves a fresh pointer position for gesture-start decisions. */
+  isPointerOverCell(pointer: Phaser.Input.Pointer): boolean {
+    return this.picker.pick(pointer) !== null;
   }
 }

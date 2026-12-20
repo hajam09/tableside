@@ -1,18 +1,15 @@
 import Phaser from 'phaser';
-import { DepthLayer } from '../constants/depth';
 import { GameEvents } from '../constants/events';
 import {
   DIAMOND_EDGE_INSET,
   GRID_COLS,
   GRID_ROWS,
-  HOVER_TEXT_OFFSET,
   SCENE_KEYS,
   TILE_HEIGHT,
   TILE_WIDTH,
 } from '../constants/gameConstants';
 import { BaseScene } from '@scenes/BaseScene';
 import { gameContext } from '@systems/GameContext';
-import { GameStore } from '@systems/GameStore';
 import { HeartbeatSystem } from '@systems/HeartbeatSystem';
 import { GridSystem } from '@systems/grid/GridSystem';
 import type { GridPosition } from '../types';
@@ -23,27 +20,18 @@ import { gridToWorld, isInBounds, worldToGrid } from '@utils/math';
 import { RestaurantSystem } from '@systems/restaurant/RestaurantSystem';
 import { PlacementController } from '@systems/restaurant/PlacementController';
 import { EntityFactory } from '@entities/EntityFactory';
-import { getObjectDef, ObjectCategory } from '@data/objects';
+import { ObjectCategory } from '@data/objects';
 import { ObjectInteractionSystem } from '@systems/restaurant/ObjectInteractionSystem';
-import { StationStatus } from '@systems/restaurant/StationModel';
-const DEBUG_TEXT_STYLE: Phaser.Types.GameObjects.Text.TextStyle = {
-  fontFamily: 'Arial, sans-serif',
-  fontSize: '16px',
-  color: '#ffffff',
-  backgroundColor: '#1e1e2e',
-};
+import { CameraController } from '@systems/camera/CameraController';
 
 export class GameScene extends BaseScene {
   private gridSystem?: GridSystem;
-  private toolText?: Phaser.GameObjects.Text;
   private restaurantSystem?: RestaurantSystem;
   private placementController?: PlacementController;
   private objectInteraction?: ObjectInteractionSystem;
-  private debugText?: Phaser.GameObjects.Text;
+  private cameraController?: CameraController;
   private systemManager?: SystemManager;
   private hiddenAt: number | null = null;
-  private debugUnsubscribe?: () => void;
-  private currentFps = 0;
 
   private readonly addCoinsKey = (): void => gameContext.store.addCoins(100);
   private readonly addXpKey = (): void => gameContext.store.addXp(50);
@@ -68,8 +56,8 @@ export class GameScene extends BaseScene {
   private readonly logStationsKey = (): void => {
     if (import.meta.env.DEV) console.log(this.restaurantSystem?.stations.getStations() ?? []);
   };
-  private readonly handleObjectPointerDown = (pointer: Phaser.Input.Pointer): void => {
-    if (pointer.button === 0) {
+  private readonly handleObjectPointerUp = (pointer: Phaser.Input.Pointer): void => {
+    if (pointer.button === 0 && !this.cameraController?.wasDragGesture()) {
       this.objectInteraction?.handleClick(this.gridSystem?.getHoveredCell() ?? null);
     }
   };
@@ -82,19 +70,10 @@ export class GameScene extends BaseScene {
     const station = this.restaurantSystem.stations.getStation(payload.objectId);
     if (!station) return;
     console.info('[Station clicked]', station);
-    const world = gridToWorld(payload.cell);
-    const text = this.add
-      .text(
-        world.x,
-        world.y - 48,
-        station.status === StationStatus.READY
-          ? `Stove: ${station.slots} slots, READY`
-          : `Stove: ${station.slots} slots, BLOCKED`,
-        { fontFamily: 'Arial, sans-serif', fontSize: '14px', color: '#ffffff' },
-      )
-      .setOrigin(0.5)
-      .setDepth(DepthLayer.EFFECT);
-    this.time.delayedCall(1_500, () => text.destroy());
+    eventBus.emit(GameEvents.TOAST_REQUESTED, {
+      text: `Stove: ${station.slots} slots, ${station.status}`,
+      durationMs: 1_500,
+    });
   };
   private readonly toggleGridLinesKey = (): void => {
     if (this.gridSystem) {
@@ -123,15 +102,18 @@ export class GameScene extends BaseScene {
     this.input.keyboard?.off('keydown', this.handlePlacementHotkeys);
     this.input.keyboard?.off('keydown-S', this.logSeatsKey);
     this.input.keyboard?.off('keydown-K', this.logStationsKey);
-    this.input.off('pointerdown', this.handleObjectPointerDown);
+    this.input.off('pointerup', this.handleObjectPointerUp);
     eventBus.off(GameEvents.OBJECT_CLICKED, this.handleObjectClicked);
-    this.debugUnsubscribe?.();
-    this.debugUnsubscribe = undefined;
     this.systemManager?.destroyAll();
+    gameContext.cameraController = null;
+    gameContext.gridSystem = null;
+    gameContext.restaurantSystem = null;
+    gameContext.placementController = null;
     this.gridSystem = undefined;
     this.restaurantSystem = undefined;
     this.placementController = undefined;
     this.objectInteraction = undefined;
+    this.cameraController = undefined;
     if (gameContext.systemManager === this.systemManager) {
       gameContext.systemManager = null;
     }
@@ -182,17 +164,28 @@ export class GameScene extends BaseScene {
       this.gridSystem.model,
       new EntityFactory(this),
     );
+    this.cameraController = new CameraController(
+      this,
+      () => (this.placementController?.getCurrentTool() ?? null) !== null,
+      (pointer) => this.gridSystem?.isPointerOverCell(pointer) ?? false,
+    );
     this.placementController = new PlacementController(
       this,
       this.gridSystem,
       this.restaurantSystem,
       gameContext.store,
+      this.cameraController,
     );
+    gameContext.gridSystem = this.gridSystem;
+    gameContext.restaurantSystem = this.restaurantSystem;
+    gameContext.placementController = this.placementController;
+    gameContext.cameraController = this.cameraController;
     this.objectInteraction = new ObjectInteractionSystem(
       this.gridSystem.model,
       (id) => gameContext.store.getPlacedObject(id),
       () => (this.placementController?.getCurrentTool() ?? null) !== null,
     );
+    this.systemManager.register(this.cameraController, -10);
     this.systemManager.register(this.gridSystem);
     this.systemManager.register(this.restaurantSystem, 10);
     this.systemManager.register(this.placementController, 20);
@@ -200,7 +193,6 @@ export class GameScene extends BaseScene {
     if (import.meta.env.DEV) {
       this.systemManager.register(new HeartbeatSystem());
       window.__game = { store: gameContext.store, time: timeService, systems: this.systemManager };
-      this.createDebugPanel(gameContext.store);
       this.input.keyboard?.on('keydown-C', this.addCoinsKey);
       this.input.keyboard?.on('keydown-X', this.addXpKey);
       this.input.keyboard?.on('keydown-T', this.advanceTimeKey);
@@ -214,11 +206,6 @@ export class GameScene extends BaseScene {
       verifyIsometricProjection();
     }
 
-    this.toolText = this.add
-      .text(HOVER_TEXT_OFFSET, HOVER_TEXT_OFFSET + 28, '', DEBUG_TEXT_STYLE)
-      .setScrollFactor(0)
-      .setDepth(DepthLayer.UI);
-
     // TEMP: replaced by shop in RG-27
     this.input.keyboard?.on('keydown', this.handlePlacementHotkeys);
     if (import.meta.env.DEV) {
@@ -227,7 +214,7 @@ export class GameScene extends BaseScene {
       // TEMP: replaced by cooking UI in RG-12
       eventBus.on(GameEvents.OBJECT_CLICKED, this.handleObjectClicked);
     }
-    this.input.on('pointerdown', this.handleObjectPointerDown);
+    this.input.on('pointerup', this.handleObjectPointerUp);
     this.input.keyboard?.on('keydown-G', this.toggleGridLinesKey);
     this.input.keyboard?.on('keydown-U', this.unlockAllKey);
 
@@ -236,55 +223,6 @@ export class GameScene extends BaseScene {
 
   update(_time: number, delta: number): void {
     this.systemManager?.update(delta);
-    if (import.meta.env.DEV && this.debugText) {
-      this.currentFps = delta > 0 ? 1_000 / delta : 0;
-      this.updateDebugPanel(gameContext.store);
-    }
-    if (!this.toolText || !this.gridSystem || !this.placementController || !this.restaurantSystem) {
-      return;
-    }
-
-    const position = this.gridSystem?.getHoveredCell() ?? null;
-    if (!position) {
-      this.toolText.setText(this.getToolStatus('no table'));
-      return;
-    }
-
-    const occupant = this.gridSystem.model.getOccupant(position);
-    const record = occupant ? gameContext.store.getPlacedObject(occupant) : undefined;
-    const isTable = record && getObjectDef(record.defId).category === ObjectCategory.TABLE;
-    const seatCount = isTable
-      ? this.restaurantSystem.seating.getSeatsForTable(record.id).length
-      : 'no table';
-    const station = occupant ? this.restaurantSystem.stations.getStation(occupant) : undefined;
-    const stationStatus = station
-      ? `${station.status} work (${station.workCell.col},${station.workCell.row}) slots ${station.slots}`
-      : 'no station';
-    this.toolText.setText(this.getToolStatus(String(seatCount), stationStatus));
-  }
-
-  private createDebugPanel(store: GameStore): void {
-    this.debugText = this.add
-      .text(12, 12, '', { ...DEBUG_TEXT_STYLE, fontSize: '13px' })
-      .setScrollFactor(0)
-      .setDepth(DepthLayer.UI);
-    this.updateDebugPanel(store);
-    this.debugUnsubscribe = store.subscribe((state) => state.player, () => {
-      this.updateDebugPanel(store);
-    });
-  }
-
-  private updateDebugPanel(store: GameStore): void {
-    const { coins, xp, level } = store.getState().player;
-    this.debugText?.setText(
-      `Coins: ${coins}  XP: ${xp}  Level: ${level}  FPS: ${this.currentFps.toFixed(0)}`,
-    );
-  }
-
-  private getToolStatus(seats: string, station = 'no station'): string {
-    const tool = this.placementController?.getCurrentTool() ?? 'none';
-    const coins = gameContext.store.getState().player.coins;
-    return `Tool: ${tool}  Coins: ${coins}  Seats: ${seats}  Station: ${station}`;
   }
 }
 

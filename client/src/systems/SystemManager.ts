@@ -42,11 +42,9 @@ export class SystemManager {
   }
 
   update(rawDelta: Milliseconds): void {
-    if (this.paused) {
-      return;
-    }
     const delta = Math.min(MAX_FRAME_DELTA, Math.max(0, rawDelta)) * this.time.getGameSpeed();
     for (const { system } of this.systems) {
+      if (this.paused && !system.runWhenPaused) continue;
       try {
         system.update(delta);
       } catch (error) {

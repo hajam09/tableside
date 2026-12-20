@@ -19,6 +19,7 @@ export enum GameEvents {
   TABLE_SEATS_CHANGED = 'TABLE_SEATS_CHANGED',
   STATIONS_CHANGED = 'STATIONS_CHANGED',
   OBJECT_CLICKED = 'OBJECT_CLICKED',
+  TOAST_REQUESTED = 'TOAST_REQUESTED',
 }
 
 export interface GameEventPayloads {
@@ -60,4 +61,5 @@ export interface GameEventPayloads {
     category: ObjectCategory;
     cell: GridPosition;
   };
+  [GameEvents.TOAST_REQUESTED]: { text: string; durationMs: number };
 }

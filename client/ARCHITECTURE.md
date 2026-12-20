@@ -55,3 +55,21 @@ Chair facings use the screen-relative isometric convention in `utils/direction.t
 To add a placeable type, add a typed definition and texture key, map its category to an entity in `EntityFactory`, and provide any category-specific view behavior there. `RestaurantSystem` stays generic: it checks definitions, persists a record, places the matching footprint in the grid, and delegates entity construction to the factory. Seating is pure logic in `SeatingModel` and has no Phaser dependency.
 
 Stations are derived from station definitions in the object catalog and placed-object records. Their work cell is the adjacent grid cell in the station's facing direction; a station is ready only when that cell is walkable. To add a station, add its catalog entry with a station type and positive slot count, add a `StationType` member and placeholder/real texture, and register its entity category in `EntityFactory`. Station work cells may currently be shared; cook occupancy rules can refine this later. Grid-based clicks are resolved through `ObjectInteractionSystem` and published as `OBJECT_CLICKED`, carrying the object id, definition id, category, and clicked cell; no sprite rectangle hit areas are used.
+
+## Camera
+
+The camera controller stores its centre in world coordinates and applies it with Phaser's `centerOn`; scroll coordinates are only an implementation detail at that boundary. Zoom anchoring and clamping use the main camera's logical viewport dimensions, while Phaser pointer coordinates are expected in those same scene-space pixels (the configured Scale FIT only scales the canvas presentation). The picker converts through the camera's current midpoint and zoom directly so it uses this frame's centre before Phaser rebuilds its render matrix; this assumes the gameplay camera is not rotated. World objects, grid highlights, ghosts, and markers use the GameScene camera. Debug text and toasts belong to UIScene, use its independent camera, and stay screen-fixed.
+
+The camera is constrained to the isometric map's inscribed diamond expanded by `CAMERA.MAP_PADDING`, not to the rectangular map bounds. If the visible world width or height is at least the padded map dimension on that axis, the centre is locked to the map centre on that axis; otherwise an outside centre is projected back along its line to the diamond. Camera updates opt into paused frames with `BaseSystem.runWhenPaused`, so input remains responsive while gameplay is paused.
+
+| Input | Action |
+|---|---|
+| Mouse wheel | Smooth zoom around the pointer; each notch changes the target by 10% |
+| `+` / `-` | Zoom toward / away from the screen centre |
+| Arrow keys | Pan at a constant apparent speed; diagonal movement is normalized |
+| Middle-button drag | Pan |
+| `Space` + left drag | Pan |
+| Left drag in IDLE mode | Pan after moving more than the drag threshold |
+| `Home` | Smoothly return to the initial centre and zoom |
+
+A pointer gesture that moves beyond the drag threshold is never treated as a click, including while placing objects. Plain left clicks in IDLE and PLACING modes retain their normal interaction. Later systems should call `CameraController.focusOn(gridPositionOrWorldPoint, { zoom, durationMs })` to focus the view and `setEnabled(false)` while a modal needs to capture camera input; user pan or zoom cancels an active focus transition.
